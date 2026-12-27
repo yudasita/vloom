@@ -41,6 +41,7 @@ struct ChordEvent
     bool tritoneResolved { true };                  // トライトーンを含まないか、全ペアが解決完了した場合に true
     int resolvedAtGeneration { -1 };                // 全ペアの解決が完了した時点の世代番号（余韻保持用）
     bool isRetiring { false };                      // 規定世代を超えフェードアウト消滅中かどうか
+    float retireProgress { 0.0f };                  // 退域（奥から手前へ消える）アニメーション進捗（0.0f〜1.0f）
 
     bool isEmpty() const noexcept
     {
