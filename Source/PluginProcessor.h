@@ -94,11 +94,13 @@ public:
     static constexpr bool defaultShowGuideDots = true;
 
     // 表示プリセット定義（タイミング系スライダーはプリセットから独立管理）
-    // 将来的にテーマ (#33)・レイアウト (#72)・自動露出 (#98) 等をこの構造体と applyPreset() に追加する
+    // 将来的にテーマ (#33)・自動露出 (#98) 等をこの構造体と applyPreset() に追加する
     struct DisplayPreset
     {
         const char* id;
         const char* displayName;
+        int maxHistorySize;
+        int layoutMode;
         bool showIntervalSurfaces;
         bool showVoiceLeading;
         bool showPastChords;
