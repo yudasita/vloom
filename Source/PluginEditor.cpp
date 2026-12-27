@@ -484,7 +484,9 @@ namespace
     float generationDamping (int fromIdx, int toIdx) noexcept
     {
         const bool isLatestTransition = (toIdx == 0);
-        const float skipDamp = ((fromIdx - toIdx) >= 2) ? 0.72f : 1.0f;
+        const int span = fromIdx - toIdx;
+        // 3世代以上またぐ同時解決も最新遷移（toIdx == 0）では淡く視認できるよう 0.55 に抑える
+        const float skipDamp = (span >= 3) ? 0.55f : ((span == 2) ? 0.72f : 1.0f);
         const float ageDamp = isLatestTransition
             ? 1.0f
             : std::max (0.0f, 0.58f - 0.15f * static_cast<float> (toIdx));
@@ -561,19 +563,22 @@ namespace
                 const int toA   = cA.toCircleIndex;
                 const int toB   = cB.toCircleIndex;
 
-                // 始点・終点ともに、実際にコードポリゴン（またはトライトーン軸）として描画される辺のみを対象とする
-                if (! hasDrawnChordEdge (fromChord, fromA, fromB)
-                    || ! hasDrawnChordEdge (toChord, toA, toB))
-                {
-                    continue;
-                }
-
                 const int distFrom = ChordEvent::circleDistance (fromA, fromB);
                 const int distTo   = ChordEvent::circleDistance (toA, toB);
                 if (distFrom <= 0 || distTo <= 0)
                     continue;
 
                 const bool isTritoneEvent = (distFrom == 6 || distTo == 6);
+                const bool hasFromEdge = hasDrawnChordEdge (fromChord, fromA, fromB);
+                const bool hasToEdge   = hasDrawnChordEdge (toChord, toA, toB);
+
+                // 通常辺は始点・終点ともに描画辺であることを必須とし、
+                // トライトーン関連辺はトライトーン側が描画辺であれば、5和音以上等で非隣接となる2音先もリボン化する
+                const bool hasRequiredEdges = isTritoneEvent
+                    ? ((distFrom == 6 && hasFromEdge) || (distTo == 6 && hasToEdge))
+                    : (hasFromEdge && hasToEdge);
+                if (! hasRequiredEdges)
+                    continue;
 
                 // 非トライトーン辺は、五度圏上の向きが反転する折れ重なりや自己交差リボンを除外し、クリーンな凸面のみを残す
                 if (! isTritoneEvent)
@@ -606,7 +611,15 @@ namespace
     // 残りの面と完全に重なる最大スパンの折り返し辺1つを除外して二重塗りの濁りを防ぐ
     void dropRedundantWrapSurface (std::vector<IntervalSurface::Candidate>& surfaces, const ChordEvent& fromChord)
     {
-        if (fromChord.circleIndices.size() < 3 || surfaces.size() < fromChord.circleIndices.size())
+        size_t nonTritoneCount = 0;
+        for (const auto& s : surfaces)
+        {
+            if (! s.isTritoneEvent)
+                ++nonTritoneCount;
+        }
+
+        // トライトーン面の追加で外周辺の枚数を誤判定しないよう、非トライトーン面のみで閉合を判定する
+        if (fromChord.circleIndices.size() < 3 || nonTritoneCount < fromChord.circleIndices.size())
             return;
 
         int dropIdx = -1;
@@ -662,11 +675,30 @@ namespace
     // 3度などへの完全な解決よりも解決感が弱いため、トライトーン面より抑える
     constexpr float kConvergenceOpacityScale = 0.70f;
 
-    // 始点コードのトライトーンペアのどちらかが、終点の単音へ接続している場合の収束リボン
+    // 五度圏インデックスのペアを順序非依存で比較できるよう昇順に揃える
+    std::pair<int, int> normalizePair (int a, int b) noexcept
+    {
+        return (a <= b) ? std::pair<int, int> { a, b } : std::pair<int, int> { b, a };
+    }
+
+    bool isPairInList (const std::vector<std::pair<int, int>>& pairs,
+                       const std::pair<int, int>& pair) noexcept
+    {
+        const auto norm = normalizePair (pair.first, pair.second);
+        for (const auto& p : pairs)
+        {
+            if (normalizePair (p.first, p.second) == norm)
+                return true;
+        }
+        return false;
+    }
+
+    // 始点コードのトライトーンペアが、終点の1音へ収束するリボン
     struct ConvergenceRibbon
     {
         std::pair<int, int> fromPair;                     // 始点のトライトーンペア（五度圏インデックス）
-        std::vector<VoiceLeadingConnection> threads;      // そのペアから単音へ接続している声部線
+        int targetCircleIndex { -1 };                     // 収束先の五度圏インデックス
+        std::vector<VoiceLeadingConnection> threads;      // そのペアから収束先へ接続している声部線
     };
 
     // 同じ始点コード・同じトライトーンペアが、別々の世代で解決するリボンに既に含まれているか
@@ -674,9 +706,10 @@ namespace
                                int fromIdx,
                                const std::pair<int, int>& pair) noexcept
     {
+        const auto norm = normalizePair (pair.first, pair.second);
         for (const auto& split : splits)
         {
-            if (split.fromIdx == fromIdx && split.fromPair == pair)
+            if (split.fromIdx == fromIdx && normalizePair (split.fromPair.first, split.fromPair.second) == norm)
                 return true;
         }
         return false;
@@ -687,32 +720,79 @@ namespace
         const ChordEvent& fromChord,
         const ChordEvent& toChord,
         int fromIdx,
-        const std::vector<SplitResolution::Resolution>& splits)
+        const std::vector<SplitResolution::Resolution>& splits,
+        const std::vector<std::pair<int, int>>& claimedPairs)
     {
         std::vector<ConvergenceRibbon> ribbons;
-        if (toChord.circleIndices.size() != 1)
+        if (toChord.circleIndices.empty())
             return ribbons;
 
-        const int target = toChord.circleIndices.front();
+        const bool isSingleNoteTarget = (toChord.circleIndices.size() == 1);
+
         for (const auto& pair : fromChord.tritonePairs)
         {
             // もう一方の音が別の世代で解決する場合は、そちらのリボン（片方ずつの解決）に任せる
             if (isPairClaimedBySplit (splits, fromIdx, pair))
                 continue;
 
-            ConvergenceRibbon ribbon;
-            ribbon.fromPair = pair;
-            for (const auto& conn : rawGroup)
+            if (isSingleNoteTarget)
             {
-                if (conn.toCircleIndex == target
-                    && (conn.fromCircleIndex == pair.first || conn.fromCircleIndex == pair.second))
+                const int target = toChord.circleIndices.front();
+                ConvergenceRibbon ribbon;
+                ribbon.fromPair = pair;
+                ribbon.targetCircleIndex = target;
+                for (const auto& conn : rawGroup)
                 {
+                    if (conn.toCircleIndex == target
+                        && (conn.fromCircleIndex == pair.first || conn.fromCircleIndex == pair.second))
+                    {
+                        ribbon.threads.push_back (conn);
+                    }
+                }
+
+                if (! ribbon.threads.empty())
+                    ribbons.push_back (std::move (ribbon));
+            }
+            else
+            {
+                // 既に四角形リボンとして描画されたペアは二重描画を避ける
+                if (isPairInList (claimedPairs, pair))
+                    continue;
+
+                // 片側のみトライトーン解決、または2音が同じ終点音へ合流するトライトーン解決を三角収束リボンにする
+                int sharedTarget = -1;
+                bool hasMultipleTargets = false;
+                bool hasTritoneRes = false;
+                ConvergenceRibbon ribbon;
+                ribbon.fromPair = pair;
+
+                for (const auto& conn : rawGroup)
+                {
+                    if (conn.fromCircleIndex != pair.first && conn.fromCircleIndex != pair.second)
+                        continue;
+
+                    if (sharedTarget < 0)
+                        sharedTarget = conn.toCircleIndex;
+                    else if (conn.toCircleIndex != sharedTarget)
+                    {
+                        hasMultipleTargets = true;
+                        break;
+                    }
+
+                    if (conn.isTritoneResolution())
+                        hasTritoneRes = true;
+
                     ribbon.threads.push_back (conn);
                 }
-            }
 
-            if (! ribbon.threads.empty())
-                ribbons.push_back (std::move (ribbon));
+                if (! hasMultipleTargets && hasTritoneRes
+                    && sharedTarget >= 0 && sharedTarget < 12
+                    && ! ribbon.threads.empty())
+                {
+                    ribbon.targetCircleIndex = sharedTarget;
+                    ribbons.push_back (std::move (ribbon));
+                }
+            }
         }
 
         return ribbons;
@@ -732,11 +812,23 @@ void VloomAudioProcessorEditor::drawIntervalSurfaces (
 
     std::map<TransitionKey, std::vector<VoiceLeadingConnection>> genGroups;
     for (const auto& conn : connections)
-    {
-        if (conn.generationSpan > 2)
-            continue;
-
         genGroups[{ conn.fromGenerationIndex, conn.toGenerationIndex }].push_back (conn);
+
+    // 3世代以上またぐ遷移は、トライトーン解決を含む遷移のみリボン対象にする（同時解決を4角形リボンで描くため同遷移の声部を残す）
+    for (auto it = genGroups.begin(); it != genGroups.end(); )
+    {
+        const int span = it->first.fromIdx - it->first.toIdx;
+        if (span > 2)
+        {
+            const bool hasTritoneRes = std::any_of (it->second.begin(), it->second.end(),
+                                                    [] (const VoiceLeadingConnection& c) { return c.isTritoneResolution(); });
+            if (! hasTritoneRes)
+            {
+                it = genGroups.erase (it);
+                continue;
+            }
+        }
+        ++it;
     }
 
     // トライトーンの2音が別々の世代で解決する場合（片方ずつの解決・世代をまたぐ解決）は、世代グループをまたいで別途リボンにする
@@ -790,25 +882,35 @@ void VloomAudioProcessorEditor::drawTransitionSurfaces (
     ctx.toAlpha   = isLatestTransition ? 1.0f : toChord.alpha;
     ctx.isLatestTransition = isLatestTransition;
 
-    drawPairSurfaces (g, ctx, fromChord, toChord, rawGroup);
-    drawConvergenceSurfaces (g, ctx, fromChord, toChord, rawGroup, splitResolutions);
+    const bool tritoneOnly = (fromIdx - toIdx) > 2;
+    const auto claimedPairs = drawPairSurfaces (g, ctx, fromChord, toChord, rawGroup, tritoneOnly);
+    drawConvergenceSurfaces (g, ctx, fromChord, toChord, rawGroup, splitResolutions, claimedPairs);
 }
 
 // 2本の主要声部スレッドで作るリボン（コード辺 -> コード辺）
-void VloomAudioProcessorEditor::drawPairSurfaces (
+std::vector<std::pair<int, int>> VloomAudioProcessorEditor::drawPairSurfaces (
     juce::Graphics& g,
     const IntervalSurface::TransitionContext& ctx,
     const ChordEvent& fromChord,
     const ChordEvent& toChord,
-    std::vector<VoiceLeadingConnection>& rawGroup)
+    std::vector<VoiceLeadingConnection>& rawGroup,
+    bool tritoneOnly)
 {
+    std::vector<std::pair<int, int>> claimedPairs;
+
     const auto primaryThreads = selectPrimaryThreads (rawGroup);
     if (primaryThreads.size() < 2)
-        return;
+        return claimedPairs;
 
     auto surfaces = collectSurfaceCandidates (primaryThreads, fromChord, toChord, ctx.fromZ, ctx.toZ, projection);
+    if (tritoneOnly)
+    {
+        surfaces.erase (std::remove_if (surfaces.begin(), surfaces.end(),
+                                        [] (const IntervalSurface::Candidate& s) { return ! s.isTritoneEvent; }),
+                        surfaces.end());
+    }
     if (surfaces.empty())
-        return;
+        return claimedPairs;
 
     dropRedundantWrapSurface (surfaces, fromChord);
 
@@ -840,23 +942,27 @@ void VloomAudioProcessorEditor::drawPairSurfaces (
         };
 
         drawIntervalSurface (g, style, quad);
+        claimedPairs.push_back (normalizePair (connA.fromCircleIndex, connB.fromCircleIndex));
 
         recordSurfaceLineTint (connA, style);
         recordSurfaceLineTint (connB, style);
     }
+
+    return claimedPairs;
 }
 
-// 始点のトライトーンペアが、終点の単音へ収束するリボン（三角形：トライトーン -> 1音）
-// 例: B+F -> C、G7 -> C（B->C が接続している場合）。終点が1音なので、ペアのもう一方の音に接続がなくても描く
+// 始点のトライトーンペアが、終点の1音へ収束するリボン（三角形：トライトーン -> 1音）
+// 例: B+F -> C、G7 -> C（単音終点）、または複数音終点でも片側のみトライトーン解決する／2音が同音へ合流する場合
 void VloomAudioProcessorEditor::drawConvergenceSurfaces (
     juce::Graphics& g,
     const IntervalSurface::TransitionContext& ctx,
     const ChordEvent& fromChord,
     const ChordEvent& toChord,
     const std::vector<VoiceLeadingConnection>& rawGroup,
-    const std::vector<SplitResolution::Resolution>& splitResolutions)
+    const std::vector<SplitResolution::Resolution>& splitResolutions,
+    const std::vector<std::pair<int, int>>& claimedPairs)
 {
-    const auto ribbons = collectConvergenceRibbons (rawGroup, fromChord, toChord, ctx.fromIdx, splitResolutions);
+    const auto ribbons = collectConvergenceRibbons (rawGroup, fromChord, toChord, ctx.fromIdx, splitResolutions, claimedPairs);
     if (ribbons.empty())
         return;
 
@@ -872,10 +978,9 @@ void VloomAudioProcessorEditor::drawConvergenceSurfaces (
     if (style.opacityFrom < 0.004f && style.opacityTo < 0.004f)
         return;
 
-    const juce::Point<float> convergencePoint = projection.projectCircleIndex (toChord.circleIndices.front(), ctx.toZ, 1.0f);
-
     for (const auto& ribbon : ribbons)
     {
+        const juce::Point<float> convergencePoint = projection.projectCircleIndex (ribbon.targetCircleIndex, ctx.toZ, 1.0f);
         const IntervalSurface::Quad quad {
             projection.projectCircleIndex (ribbon.fromPair.first,  ctx.fromZ, 1.0f),
             projection.projectCircleIndex (ribbon.fromPair.second, ctx.fromZ, 1.0f),
@@ -1313,13 +1418,12 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         }
         case VoiceLeadingConnection::Type::TritoneResolution:
         {
-            // トライトーン解決は緊張色（クリムゾンローズ）から解決色（ミント/シアン）へのグラデーション
+            // トライトーン解決の色は他の声部と同じく五度圏の移動距離の色に統一する（緊張→解決の色はリボン側で表現）
             // 霧の奥でも解決の軌跡が微かに発光し続けるよう高い空気遠近耐性を持たせる
             thicknessMultiplier = isLatestTransition ? 1.35f : 1.15f;
             alphaBoost = 1.20f;
             aerialResistance = 0.62f;
-            rawStartColour = pitchLine_colours[6]; // クリムゾンローズ（緊張）
-            rawEndColour   = HarmonicColour::interpolate (pitchLine_colours[1], pitchLine_colours[4], 0.45f); // シアン〜ミント（解決）
+            resolveMovementColours (rawStartColour, rawEndColour);
             break;
         }
         case VoiceLeadingConnection::Type::Stepwise:
@@ -1528,7 +1632,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 
             // リング上の頂点ポイントに発音中の光彩オーラを付与（音名ラベル非表示時でも維持）
             const auto ringPt = projection.projectCircleIndex (i, 0.0f, 1.0f);
-            const float ptHaloRadius = pitchPoint_radius * (2.6f + 2.0f * noteImp);
+            const float ptHaloRadius = pitchPoint_radius * (3.1f + 2.0f * noteImp);
             const float ptHaloAlpha0 = juce::jlimit (0.0f, 1.0f, 0.45f + 0.50f * noteImp);
             const float ptHaloAlpha1 = juce::jlimit (0.0f, 1.0f, 0.20f + 0.32f * noteImp);
             juce::ColourGradient ptGlow (
@@ -1538,6 +1642,18 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
             ptGlow.addColour (0.45, glowBase.withAlpha (ptHaloAlpha1));
             g.setGradientFill (ptGlow);
             g.fillEllipse (ringPt.x - ptHaloRadius, ringPt.y - ptHaloRadius, ptHaloRadius * 2.0f, ptHaloRadius * 2.0f);
+
+            // コード未確定の発音中ノート（単音・経過音など）にもリング上に白丸マーカーを描画
+            if (!isInChord)
+            {
+                const float soundingDotRadius = pitchPoint_radius * 1.05f;
+                const float soundingDotDiameter = soundingDotRadius * 2.0f;
+                g.setColour (pointColour.withAlpha (0.92f));
+                g.fillEllipse (ringPt.x - soundingDotRadius,
+                               ringPt.y - soundingDotRadius,
+                               soundingDotDiameter,
+                               soundingDotDiameter);
+            }
         }
 
         if (!showNoteNames)
@@ -1623,7 +1739,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
     // 2. 最前面のみ12音位置の控えめなガイドドットを描画
     if (isForeground && audioProcessor.getShowGuideDots())
     {
-        const float guideDotRadius = pitchPoint_radius * 0.35f;
+        const float guideDotRadius = pitchPoint_radius * 0.45f;
         const float guideDotDiameter = guideDotRadius * 2.0f;
         for (int i = 0; i < 12; ++i)
         {
@@ -1736,7 +1852,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
         if (!isForeground && dofBlur > 0.05f)
         {
             // 奥の頂点ポイントの玉ボケ（Bokeh）ハロー
-            const float bokehRadius = ptRadius * (1.35f + dofBlur * 1.15f);
+            const float bokehRadius = ptRadius * (1.50f + dofBlur * 1.35f);
             const juce::Colour bokehCol = applyAerialPerspective (
                 rawPtColour, z, effectiveAlpha * 0.36f * dofBlur, ptResistance);
             g.setColour (bokehCol);
@@ -1750,8 +1866,8 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
             ? applyGlowImpulse (rawPtColour.withMultipliedAlpha (ptCoreAlpha), noteImp)
             : applyAerialPerspective (rawPtColour, z, ptCoreAlpha, ptResistance);
 
-        // 最前面の頂点ノードも定常時はクリーンに保ち、打鍵／確定インパルス時のみ一時的に拡大・増光
-        const float drawPtRadius = isForeground ? (ptRadius * 1.20f * (1.0f + 0.38f * noteImp)) : ptRadius;
+        // 最前面の頂点ノードは定常時はクリーンに保ち、打鍵／確定インパルス時のみ一時的に拡大・増光
+        const float drawPtRadius = isForeground ? (ptRadius * 1.15f * (1.0f + 0.38f * noteImp)) : ptRadius;
         if (isForeground && noteImp > 0.02f)
         {
             const float flashPtRadius = drawPtRadius * (1.85f + 0.55f * noteImp);
@@ -1781,7 +1897,7 @@ void VloomAudioProcessorEditor::resized()
     
     pitchLine_thickness = 0.01f * circleRadius;
     
-    pitchPoint_radius = 0.02f * circleRadius;
+    pitchPoint_radius = 0.015f * circleRadius;
     pitchPoint_diameter = 2.0f * pitchPoint_radius;
 
     // 右上の歯車アイコンボタン領域
