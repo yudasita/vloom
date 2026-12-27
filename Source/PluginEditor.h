@@ -95,7 +95,7 @@ public:
     }
 
     /**
-     * 空気遠近法（彩度低下 ＋ 背景スレートチャコールへの色ブレンド ＋ アルファ減衰）を適用した色を返す
+     * 空気遠近法（OKLab での彩度低下 ＋ 背景スレートチャコールへの OKLab ブレンド ＋ アルファ減衰）を適用した色を返す
      * @param baseColour 元の描画色
      * @param z          深度（0.0f = 最前面）
      * @param alpha      不透明度（0.0f〜1.0f）
@@ -112,15 +112,24 @@ public:
 
         const float fog = getAerialFogFactor (z, resistance);
 
-        // 1. 奥へ行くほど彩度を落として大気の霞み感を出す
-        const float saturationMultiplier = juce::jlimit (0.20f, 1.0f, 1.0f - fog * 0.58f);
-        const juce::Colour desaturated = baseColour.withMultipliedSaturation (saturationMultiplier);
+        // 1. 奥へ行くほど知覚上の彩度（OKLab a, b）を落として大気の霞み感を出す
+        const float chromaMultiplier = juce::jlimit (0.20f, 1.0f, 1.0f - fog * 0.58f);
 
-        // 2. 背景色（スレートチャコール）へ補間してコントラストを減衰させる
+        // 2. 背景色（スレートチャコール）へ OKLab で補間してコントラストを減衰させる
         const float bgBlendRatio = juce::jlimit (0.0f, 0.78f, fog * 0.72f);
-        const juce::Colour fogged = desaturated.interpolatedWith (backgroundColour, bgBlendRatio);
 
-        return fogged.withMultipliedAlpha (clampedAlpha);
+        const HarmonicColour::OkLab baseLab = HarmonicColour::toOkLab (baseColour);
+        const HarmonicColour::OkLab bgLab   = HarmonicColour::toOkLab (backgroundColour);
+
+        const float scaledA = baseLab.a * chromaMultiplier;
+        const float scaledB = baseLab.b * chromaMultiplier;
+        const HarmonicColour::OkLab foggedLab {
+            baseLab.L + (bgLab.L - baseLab.L) * bgBlendRatio,
+            scaledA   + (bgLab.a - scaledA)   * bgBlendRatio,
+            scaledB   + (bgLab.b - scaledB)   * bgBlendRatio
+        };
+
+        return HarmonicColour::fromOkLab (foggedLab, clampedAlpha * baseColour.getFloatAlpha());
     }
 
 private:
