@@ -2521,7 +2521,7 @@ void VloomAudioProcessorEditor::updatePresetSelectionUI()
 namespace
 {
     constexpr int kSettingsScrollBarGutter        = 6; // 5px スクロールバー + 1px 余白を常に確保し、スクロール有無による横幅ズレを防止
-    constexpr int kSettingsLeftPad                = 14;
+    constexpr int kSettingsLeftPad                = 12;
     constexpr int kSettingsRightPad               = 8; // kSettingsScrollBarGutter(6) + 8 = 14 でヘッダー/フッターと左右対称
     constexpr int kSettingsContentTopPad          = 6;
     constexpr int kSettingsSliderRowStep          = 44;
@@ -2539,8 +2539,8 @@ namespace
     constexpr int kSettingsToggleH                = 20;
     constexpr int kSettingsToggleStep             = 23;
     constexpr int kSettingsResetBtnW              = 18;
-    constexpr int kSettingsResetBtnH              = 16;
-    constexpr int kSettingsResetBtnGap            = 2;
+    constexpr int kSettingsResetBtnH              = 18;
+    constexpr int kSettingsResetBtnGap            = 4;
     constexpr int kSettingsContentBottomPad       = 8;
 
     constexpr int kSettingsPresetsSectionTop      = kSettingsContentTopPad + kSettingsSliderRowStep * 3 + kSettingsPresetsSectionGap; // 148
@@ -2679,20 +2679,21 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
     const juce::Colour labelColour   = Theme::getControlTextColour (palette);
     const juce::Colour dividerColour = Theme::getDividerColour (palette);
 
+    const float controlX = contentX + static_cast<float> (kSettingsResetBtnW + kSettingsResetBtnGap);
     const float labelW = juce::jmax (0.0f, contentW - static_cast<float> (kSettingsResetBtnW + kSettingsResetBtnGap));
 
     g.setFont (juce::FontOptions (11.0f));
     g.setColour (labelColour);
     g.drawText ("Theme",
-                juce::Rectangle<float> (contentX, baseTop, labelW, 16.0f),
+                juce::Rectangle<float> (controlX, baseTop, labelW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     g.drawText ("Quantize Window",
-                juce::Rectangle<float> (contentX, baseTop + rowStep, labelW, 16.0f),
+                juce::Rectangle<float> (controlX, baseTop + rowStep, labelW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     g.drawText ("Arpeggio Window",
-                juce::Rectangle<float> (contentX, baseTop + rowStep * 2.0f, labelW, 16.0f),
+                juce::Rectangle<float> (controlX, baseTop + rowStep * 2.0f, labelW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     // プリセットセクション区切り線 ＆ 見出し（右端に現在のプリセット名または Custom を表示）
@@ -2760,11 +2761,11 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
         g.setFont (juce::FontOptions (11.0f));
         g.setColour (labelColour);
         g.drawText ("Layout Mode",
-                    juce::Rectangle<float> (contentX, static_cast<float> (kSettingsDetailsLayoutTop), labelW, 16.0f),
+                    juce::Rectangle<float> (controlX, static_cast<float> (kSettingsDetailsLayoutTop), labelW, 16.0f),
                     juce::Justification::centredLeft, false);
 
         g.drawText ("History Generations",
-                    juce::Rectangle<float> (contentX, static_cast<float> (kSettingsDetailsHistoryTop), labelW, 16.0f),
+                    juce::Rectangle<float> (controlX, static_cast<float> (kSettingsDetailsHistoryTop), labelW, 16.0f),
                     juce::Justification::centredLeft, false);
     }
 
@@ -2920,8 +2921,8 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
     const float w = static_cast<float> (getWidth());
     const float h = static_cast<float> (getHeight());
 
-    // 右端からスライドインするスリムなサイドドロワー（インスペクターパネル）
-    const float drawerW = juce::jlimit (200.0f, 250.0f, w * 0.48f);
+    // 右端からスライドインするサイドドロワー（左側の個別リセットアイコン列を含めてゆとりのある幅を確保）
+    const float drawerW = juce::jlimit (240.0f, 290.0f, w * 0.52f);
     const float slideOffsetX = (1.0f - settingsModalAlpha) * drawerW;
 
     modalCardBounds = juce::Rectangle<float> (w - drawerW + slideOffsetX,
@@ -2979,17 +2980,19 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
 
             const int contentX = kSettingsLeftPad;
             const int contentW = juce::jmax (1, innerW - kSettingsLeftPad - kSettingsRightPad);
-            const int resetBtnX = contentX + contentW - kSettingsResetBtnW;
-            const int toggleW = juce::jmax (1, contentW - kSettingsResetBtnW - kSettingsResetBtnGap);
+            const int resetBtnX = contentX;
+            const int controlX = contentX + kSettingsResetBtnW + kSettingsResetBtnGap;
+            const int controlW = juce::jmax (1, contentW - kSettingsResetBtnW - kSettingsResetBtnGap);
+            const int controlResetOffsetY = (22 - kSettingsResetBtnH) / 2;
             const int toggleResetOffsetY = (kSettingsToggleH - kSettingsResetBtnH) / 2;
 
-            themeComboBox.setBounds (contentX, kSettingsContentTopPad + 16, contentW, 22);
-            quantizeWindowSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep + 16, contentW, 22);
-            arpeggioThresholdSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16, contentW, 22);
+            themeComboBox.setBounds (controlX, kSettingsContentTopPad + 16, controlW, 22);
+            quantizeWindowSlider.setBounds (controlX, kSettingsContentTopPad + kSettingsSliderRowStep + 16, controlW, 22);
+            arpeggioThresholdSlider.setBounds (controlX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16, controlW, 22);
 
-            resetThemeButton.setBounds (resetBtnX, kSettingsContentTopPad, kSettingsResetBtnW, kSettingsResetBtnH);
-            resetQuantizeWindowButton.setBounds (resetBtnX, kSettingsContentTopPad + kSettingsSliderRowStep, kSettingsResetBtnW, kSettingsResetBtnH);
-            resetArpeggioThresholdButton.setBounds (resetBtnX, kSettingsContentTopPad + kSettingsSliderRowStep * 2, kSettingsResetBtnW, kSettingsResetBtnH);
+            resetThemeButton.setBounds (resetBtnX, kSettingsContentTopPad + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+            resetQuantizeWindowButton.setBounds (resetBtnX, kSettingsContentTopPad + kSettingsSliderRowStep + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+            resetArpeggioThresholdButton.setBounds (resetBtnX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
 
             const int presetBtnW = juce::jmax (1, (contentW - kSettingsPresetGridColGap) / 2);
             const int presetRightBtnW = juce::jmax (1, contentW - presetBtnW - kSettingsPresetGridColGap);
@@ -3005,17 +3008,17 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
 
             if (showDetails)
             {
-                layoutModeComboBox.setBounds (contentX, kSettingsDetailsLayoutTop + 16, contentW, 22);
-                historySizeSlider.setBounds (contentX, kSettingsDetailsHistoryTop + 16, contentW, 22);
+                layoutModeComboBox.setBounds (controlX, kSettingsDetailsLayoutTop + 16, controlW, 22);
+                historySizeSlider.setBounds (controlX, kSettingsDetailsHistoryTop + 16, controlW, 22);
 
-                resetLayoutModeButton.setBounds (resetBtnX, kSettingsDetailsLayoutTop, kSettingsResetBtnW, kSettingsResetBtnH);
-                resetHistorySizeButton.setBounds (resetBtnX, kSettingsDetailsHistoryTop, kSettingsResetBtnW, kSettingsResetBtnH);
+                resetLayoutModeButton.setBounds (resetBtnX, kSettingsDetailsLayoutTop + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+                resetHistorySizeButton.setBounds (resetBtnX, kSettingsDetailsHistoryTop + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
 
                 auto placeToggleRow = [&] (juce::ToggleButton& toggle, ResetIconButton& resetBtn, int rowIdx)
                 {
                     const int rowY = kSettingsToggleTop + kSettingsToggleStep * rowIdx;
-                    toggle.setBounds (contentX, rowY, toggleW, kSettingsToggleH);
                     resetBtn.setBounds (resetBtnX, rowY + toggleResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+                    toggle.setBounds (controlX, rowY, controlW, kSettingsToggleH);
                 };
 
                 placeToggleRow (showIntervalSurfacesToggle, resetShowIntervalSurfacesButton, 0);
