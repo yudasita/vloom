@@ -41,6 +41,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         const int selectedIdx = Theme::clampThemeId (themeComboBox.getSelectedId() - 1);
         audioProcessor.setThemeId (selectedIdx);
         applyTheme (static_cast<Theme::ThemeId> (selectedIdx));
+        updatePresetSelectionUI();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
     settingsContent.addAndMakeVisible (themeComboBox);
@@ -64,6 +65,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         const int newSize = static_cast<int> (std::round (historySizeSlider.getValue()));
         audioProcessor.setMaxHistorySize (newSize);
         chordHistory.setMaxHistorySize (static_cast<size_t> (newSize));
+        updatePresetSelectionUI();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
 
@@ -102,6 +104,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         const int mode = juce::jlimit (0, 1, selectedId - 1);
         audioProcessor.setLayoutMode (mode);
         projection.setLayoutMode (static_cast<PerspectiveProjection::LayoutMode> (mode));
+        updatePresetSelectionUI();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
         repaint();
     };
@@ -2390,9 +2393,7 @@ namespace
     constexpr int kSettingsLeftPad                = 14;
     constexpr int kSettingsRightPad               = 8; // kSettingsScrollBarGutter(6) + 8 = 14 でヘッダー/フッターと左右対称
     constexpr int kSettingsContentTopPad          = 6;
-    constexpr int kSettingsThemeRowStep           = 44;
     constexpr int kSettingsSliderRowStep          = 44;
-    constexpr int kSettingsSlidersTop             = kSettingsContentTopPad + kSettingsThemeRowStep; // 50
 
     constexpr int kSettingsPresetsSectionGap      = 10;
     constexpr int kSettingsPresetsHeaderH         = 18;
@@ -2403,20 +2404,22 @@ namespace
 
     constexpr int kSettingsLayersSectionGap       = 10;
     constexpr int kSettingsLayersHeaderH          = 24;
-    constexpr int kSettingsLayersToggleGap        = 4;
+    constexpr int kSettingsLayersToggleGap        = 6;
     constexpr int kSettingsToggleH                = 20;
     constexpr int kSettingsToggleStep             = 23;
     constexpr int kSettingsContentBottomPad       = 8;
 
-    constexpr int kSettingsLayoutRowTop           = kSettingsSlidersTop + kSettingsSliderRowStep * 3; // 182
-    constexpr int kSettingsPresetsSectionTop      = kSettingsLayoutRowTop + kSettingsSliderRowStep + kSettingsPresetsSectionGap; // 236
-    constexpr int kSettingsPresetsHeaderTop       = kSettingsPresetsSectionTop + 6; // 242
-    constexpr int kSettingsPresetsGridTop         = kSettingsPresetsHeaderTop + kSettingsPresetsHeaderH + kSettingsPresetsGridGap; // 265
-    constexpr int kSettingsPresetsGridBottom      = kSettingsPresetsGridTop + kSettingsPresetButtonH * 2 + kSettingsPresetGridRowGap; // 318
+    constexpr int kSettingsPresetsSectionTop      = kSettingsContentTopPad + kSettingsSliderRowStep * 2 + kSettingsPresetsSectionGap; // 104
+    constexpr int kSettingsPresetsHeaderTop       = kSettingsPresetsSectionTop + 6; // 110
+    constexpr int kSettingsPresetsGridTop         = kSettingsPresetsHeaderTop + kSettingsPresetsHeaderH + kSettingsPresetsGridGap; // 133
+    constexpr int kSettingsPresetsGridBottom      = kSettingsPresetsGridTop + kSettingsPresetButtonH * 2 + kSettingsPresetGridRowGap; // 186
 
-    constexpr int kSettingsLayersSectionTop       = kSettingsPresetsGridBottom + kSettingsLayersSectionGap; // 328
-    constexpr int kSettingsLayersHeaderTop        = kSettingsLayersSectionTop + 2; // 330
-    constexpr int kSettingsToggleTop              = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsLayersToggleGap; // 358
+    constexpr int kSettingsLayersSectionTop       = kSettingsPresetsGridBottom + kSettingsLayersSectionGap; // 196
+    constexpr int kSettingsLayersHeaderTop        = kSettingsLayersSectionTop + 2; // 198
+    constexpr int kSettingsDetailsThemeTop        = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsLayersToggleGap; // 228
+    constexpr int kSettingsDetailsLayoutTop       = kSettingsDetailsThemeTop + kSettingsSliderRowStep; // 272
+    constexpr int kSettingsDetailsHistoryTop      = kSettingsDetailsLayoutTop + kSettingsSliderRowStep; // 316
+    constexpr int kSettingsToggleTop              = kSettingsDetailsHistoryTop + kSettingsSliderRowStep + 4; // 364
 
     constexpr int kSettingsUpdatesSectionGap      = 10;
     constexpr int kSettingsUpdatesHeaderTopGap    = 4;
@@ -2533,8 +2536,7 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
     if (contentW <= 0.0f)
         return;
 
-    const float themeTop   = static_cast<float> (kSettingsContentTopPad);
-    const float slidersTop = static_cast<float> (kSettingsSlidersTop);
+    const float baseTop    = static_cast<float> (kSettingsContentTopPad);
     const float rowStep    = static_cast<float> (kSettingsSliderRowStep);
 
     const juce::Colour labelColour   = palette.textPrimary.interpolatedWith (palette.textSecondary, 0.30f);
@@ -2542,24 +2544,12 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
 
     g.setFont (juce::FontOptions (11.0f));
     g.setColour (labelColour);
-    g.drawText ("Theme",
-                juce::Rectangle<float> (contentX, themeTop, contentW, 16.0f),
-                juce::Justification::centredLeft, false);
-
-    g.drawText ("History Generations",
-                juce::Rectangle<float> (contentX, slidersTop, contentW, 16.0f),
-                juce::Justification::centredLeft, false);
-
     g.drawText ("Quantize Window",
-                juce::Rectangle<float> (contentX, slidersTop + rowStep, contentW, 16.0f),
+                juce::Rectangle<float> (contentX, baseTop, contentW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     g.drawText ("Arpeggio Window",
-                juce::Rectangle<float> (contentX, slidersTop + rowStep * 2.0f, contentW, 16.0f),
-                juce::Justification::centredLeft, false);
-
-    g.drawText ("Layout Mode",
-                juce::Rectangle<float> (contentX, static_cast<float> (kSettingsLayoutRowTop), contentW, 16.0f),
+                juce::Rectangle<float> (contentX, baseTop + rowStep, contentW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     // プリセットセクション区切り線 ＆ 見出し（右端に現在のプリセット名または Custom を表示）
@@ -2582,7 +2572,7 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
     g.setColour (isCustomPreset ? palette.textSecondary : palette.accent);
     g.drawText (currentPresetName, presetsHeaderBounds, juce::Justification::centredRight, false);
 
-    // セクション区切り線 ＆ 折りたたみ可能な表示レイヤー設定見出し
+    // セクション区切り線 ＆ 折りたたみ可能な視覚・詳細設定見出し
     const float layersSectionTop = static_cast<float> (kSettingsLayersSectionTop);
     g.setColour (dividerColour.withAlpha (0.8f));
     g.drawHorizontalLine (static_cast<int> (layersSectionTop),
@@ -2598,7 +2588,7 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
 
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     g.setColour (isLayersHeaderHovered ? labelColour : palette.textSecondary);
-    g.drawText ("DISPLAY LAYERS",
+    g.drawText ("VISUAL DETAILS",
                 juce::Rectangle<float> (contentX, headerBounds.getY(), contentW - 18.0f, headerBounds.getHeight()),
                 juce::Justification::centredLeft, false);
 
@@ -2619,6 +2609,23 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
         chevron.lineTo (cx - 1.8f, cy + 3.5f);
     }
     g.strokePath (chevron, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    if (expanded)
+    {
+        g.setFont (juce::FontOptions (11.0f));
+        g.setColour (labelColour);
+        g.drawText ("Theme",
+                    juce::Rectangle<float> (contentX, static_cast<float> (kSettingsDetailsThemeTop), contentW, 16.0f),
+                    juce::Justification::centredLeft, false);
+
+        g.drawText ("Layout Mode",
+                    juce::Rectangle<float> (contentX, static_cast<float> (kSettingsDetailsLayoutTop), contentW, 16.0f),
+                    juce::Justification::centredLeft, false);
+
+        g.drawText ("History Generations",
+                    juce::Rectangle<float> (contentX, static_cast<float> (kSettingsDetailsHistoryTop), contentW, 16.0f),
+                    juce::Justification::centredLeft, false);
+    }
 
     // セクション区切り線 ＆ アップデート確認セクション見出し
     const float updatesSectionTop = static_cast<float> (getUpdatesSectionTop());
@@ -2722,13 +2729,16 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
         const int vpH = juce::jmax (0, resetBtnY - 6 - vpY);
         settingsViewport.setBounds (vpX, vpY, vpW, vpH);
 
-        const bool showLayerToggles = settingsContent.isExpanded();
-        showIntervalSurfacesToggle.setVisible (showLayerToggles);
-        showVoiceLeadingToggle.setVisible (showLayerToggles);
-        showPastChordsToggle.setVisible (showLayerToggles);
-        showGuidesToggle.setVisible (showLayerToggles);
-        showNoteNamesToggle.setVisible (showLayerToggles);
-        showGuideDotsToggle.setVisible (showLayerToggles);
+        const bool showDetails = settingsContent.isExpanded();
+        themeComboBox.setVisible (showDetails);
+        layoutModeComboBox.setVisible (showDetails);
+        historySizeSlider.setVisible (showDetails);
+        showIntervalSurfacesToggle.setVisible (showDetails);
+        showVoiceLeadingToggle.setVisible (showDetails);
+        showPastChordsToggle.setVisible (showDetails);
+        showGuidesToggle.setVisible (showDetails);
+        showNoteNamesToggle.setVisible (showDetails);
+        showGuideDotsToggle.setVisible (showDetails);
 
         const bool showOpenReleaseBtn = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
         openReleaseButton.setVisible (showOpenReleaseBtn);
@@ -2749,11 +2759,8 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
             const int contentX = kSettingsLeftPad;
             const int contentW = juce::jmax (1, innerW - kSettingsLeftPad - kSettingsRightPad);
 
-            themeComboBox.setBounds (contentX, kSettingsContentTopPad + 16, contentW, 22);
-            historySizeSlider.setBounds (contentX, kSettingsSlidersTop + 16, contentW, 22);
-            quantizeWindowSlider.setBounds (contentX, kSettingsSlidersTop + kSettingsSliderRowStep + 16, contentW, 22);
-            arpeggioThresholdSlider.setBounds (contentX, kSettingsSlidersTop + kSettingsSliderRowStep * 2 + 16, contentW, 22);
-            layoutModeComboBox.setBounds (contentX, kSettingsLayoutRowTop + 16, contentW, 22);
+            quantizeWindowSlider.setBounds (contentX, kSettingsContentTopPad + 16, contentW, 22);
+            arpeggioThresholdSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep + 16, contentW, 22);
 
             const int presetBtnW = juce::jmax (1, (contentW - kSettingsPresetGridColGap) / 2);
             const int presetRightBtnW = juce::jmax (1, contentW - presetBtnW - kSettingsPresetGridColGap);
@@ -2767,8 +2774,11 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
                 presetButtons[i].setBounds (bx, by, bw, kSettingsPresetButtonH);
             }
 
-            if (showLayerToggles)
+            if (showDetails)
             {
+                themeComboBox.setBounds (contentX, kSettingsDetailsThemeTop + 16, contentW, 22);
+                layoutModeComboBox.setBounds (contentX, kSettingsDetailsLayoutTop + 16, contentW, 22);
+                historySizeSlider.setBounds (contentX, kSettingsDetailsHistoryTop + 16, contentW, 22);
                 showIntervalSurfacesToggle.setBounds (contentX, kSettingsToggleTop, contentW, kSettingsToggleH);
                 showVoiceLeadingToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep, contentW, kSettingsToggleH);
                 showPastChordsToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 2, contentW, kSettingsToggleH);
