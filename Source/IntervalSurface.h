@@ -68,6 +68,7 @@ namespace IntervalSurface
         float toAlpha = 1.0f;         // 終点コードのアルファ（最新遷移は 1.0）
         bool isLatestTransition = false;
         float growthProgress = 1.0f;  // 奥から手前へ伸びるアニメーション進捗（0.0〜1.0、完了時は 1.0）
+        float retractProgress = 0.0f; // 退域時に奥（始点）から手前へ消えていく進捗（0.0=通常、1.0=完全消滅）
     };
 
     /** 1つのパス（四角形または三角形）をオーロラグラデーションで塗るためのパラメータ */
