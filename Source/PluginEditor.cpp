@@ -102,6 +102,39 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         updateSettingsModalLayout();
     };
 
+    checkUpdatesButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff242c3d));
+    checkUpdatesButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff334155));
+    checkUpdatesButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffcbd5e1));
+    checkUpdatesButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xfff1f5f9));
+    checkUpdatesButton.onClick = [this]()
+    {
+        updateChecker.startCheck (true);
+        refreshUpdateCheckerState();
+    };
+    settingsContent.addAndMakeVisible (checkUpdatesButton);
+
+    updateStatusLabel.setFont (juce::FontOptions (10.5f));
+    updateStatusLabel.setJustificationType (juce::Justification::centredLeft);
+    updateStatusLabel.setBorderSize (juce::BorderSize<int> (0));
+    updateStatusLabel.setMinimumHorizontalScale (0.75f);
+    updateStatusLabel.setInterceptsMouseClicks (false, false);
+    settingsContent.addAndMakeVisible (updateStatusLabel);
+
+    openReleaseButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff164e63));
+    openReleaseButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff0e7490));
+    openReleaseButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff7dd3fc));
+    openReleaseButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xffe0f2fe));
+    openReleaseButton.onClick = [this]()
+    {
+        const juce::String expectedPrefix = "https://github.com/" + updateChecker.getRepoSlug() + "/";
+        if (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable
+            && updateCheckResult.releaseUrl.startsWith (expectedPrefix))
+        {
+            juce::URL (updateCheckResult.releaseUrl).launchInDefaultBrowser();
+        }
+    };
+    settingsContent.addChildComponent (openReleaseButton);
+
     settingsViewport.setViewedComponent (&settingsContent, false);
     settingsViewport.setScrollBarsShown (true, false);
     settingsViewport.setScrollBarThickness (5);
@@ -121,6 +154,9 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     addChildComponent (resetSettingsButton);
 
     syncSettingsFromProcessor();
+
+    // 起動時にバックグラウンドでサイレントに最新リリースを確認
+    updateChecker.startCheck (false);
 
     startTimerHz (60);
     setResizable (true, false);
@@ -142,6 +178,8 @@ void VloomAudioProcessorEditor::timerCallback()
     {
         syncSettingsFromProcessor();
     }
+
+    refreshUpdateCheckerState();
 
     // ロックフリーFIFOから未読イベントを取り出してコード境界判定エンジンへ渡す
     audioProcessor.popMidiEvents ([this, currentTimeMs] (const QueuedMidiEvent& event)
@@ -1742,8 +1780,80 @@ namespace
     constexpr int kSettingsLayersSectionTop       = kSettingsContentTopPad + kSettingsSliderRowStep * 3 + kSettingsLayersSectionGap; // 148
     constexpr int kSettingsLayersHeaderTop        = kSettingsLayersSectionTop + 2; // 150
     constexpr int kSettingsToggleTop              = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsLayersToggleGap; // 178
-    constexpr int kSettingsCollapsedContentHeight = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsContentBottomPad; // 182
-    constexpr int kSettingsExpandedContentHeight  = kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsContentBottomPad; // 321
+
+    constexpr int kSettingsUpdatesSectionGap      = 10;
+    constexpr int kSettingsUpdatesHeaderTopGap    = 4;
+    constexpr int kSettingsUpdatesHeaderH         = 16;
+    constexpr int kSettingsUpdatesBtnTopGap       = 4;
+    constexpr int kSettingsUpdatesBtnH            = 24;
+    constexpr int kSettingsUpdatesItemGap         = 6;
+    constexpr int kSettingsUpdatesStatusH         = 16;
+    constexpr int kSettingsUpdatesOpenBtnH        = 24;
+}
+
+int VloomAudioProcessorEditor::SettingsContentComponent::getUpdatesSectionTop() const noexcept
+{
+    return expanded
+        ? (kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsUpdatesSectionGap)
+        : (kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsUpdatesSectionGap);
+}
+
+void VloomAudioProcessorEditor::refreshUpdateCheckerState()
+{
+    const uint32_t currentRevision = updateChecker.getRevision();
+    if (currentRevision == lastUpdateCheckerRevision)
+        return;
+
+    lastUpdateCheckerRevision = currentRevision;
+    updateCheckResult = updateChecker.getResult();
+    const bool isManual = updateChecker.isLastCheckManual();
+
+    const bool isChecking = (updateCheckResult.status == UpdateChecker::Status::Checking);
+    const bool isAvailable = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
+
+    checkUpdatesButton.setEnabled (! isChecking);
+
+    switch (updateCheckResult.status)
+    {
+        case UpdateChecker::Status::Checking:
+            updateStatusLabel.setColour (juce::Label::textColourId, juce::Colour (0xff94a3b8));
+            updateStatusLabel.setText ("Checking for updates...", juce::dontSendNotification);
+            break;
+
+        case UpdateChecker::Status::UpToDate:
+            updateStatusLabel.setColour (juce::Label::textColourId, juce::Colour (0xff34d399));
+            updateStatusLabel.setText ("Up to date (v" + updateChecker.getCurrentVersion() + ")",
+                                       juce::dontSendNotification);
+            break;
+
+        case UpdateChecker::Status::UpdateAvailable:
+            updateStatusLabel.setColour (juce::Label::textColourId, juce::Colour (0xff38bdf8));
+            updateStatusLabel.setText ("New version v" + updateCheckResult.latestVersion + " available!",
+                                       juce::dontSendNotification);
+            break;
+
+        case UpdateChecker::Status::Error:
+            if (isManual)
+            {
+                updateStatusLabel.setColour (juce::Label::textColourId, juce::Colour (0xfff87171));
+                updateStatusLabel.setText ("Could not check updates", juce::dontSendNotification);
+            }
+            else
+            {
+                // 起動時の自動チェック失敗時はUIにノイズを出さずサイレントに扱う
+                updateStatusLabel.setText ({}, juce::dontSendNotification);
+            }
+            break;
+
+        case UpdateChecker::Status::Idle:
+        default:
+            updateStatusLabel.setText ({}, juce::dontSendNotification);
+            break;
+    }
+
+    openReleaseButton.setVisible (isAvailable);
+    updateSettingsModalLayout();
+    repaint();
 }
 
 juce::Rectangle<float> VloomAudioProcessorEditor::SettingsContentComponent::getLayersHeaderBounds() const noexcept
@@ -1825,6 +1935,22 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
         chevron.lineTo (cx - 1.8f, cy + 3.5f);
     }
     g.strokePath (chevron, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    // セクション区切り線 ＆ アップデート確認セクション見出し
+    const float updatesSectionTop = static_cast<float> (getUpdatesSectionTop());
+    g.setColour (juce::Colour (0xff2a3245).withAlpha (0.8f));
+    g.drawHorizontalLine (static_cast<int> (updatesSectionTop),
+                          12.0f,
+                          static_cast<float> (getWidth()) - 6.0f);
+
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.setColour (juce::Colour (0xff94a3b8));
+    g.drawText ("UPDATES",
+                juce::Rectangle<float> (contentX,
+                                        updatesSectionTop + static_cast<float> (kSettingsUpdatesHeaderTopGap),
+                                        contentW,
+                                        static_cast<float> (kSettingsUpdatesHeaderH)),
+                juce::Justification::centredLeft, false);
 }
 
 void VloomAudioProcessorEditor::SettingsContentComponent::mouseMove (const juce::MouseEvent& event)
@@ -1920,7 +2046,16 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
         showNoteNamesToggle.setVisible (showLayerToggles);
         showGuideDotsToggle.setVisible (showLayerToggles);
 
-        const int contentHeight = showLayerToggles ? kSettingsExpandedContentHeight : kSettingsCollapsedContentHeight;
+        const bool showOpenReleaseBtn = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
+        openReleaseButton.setVisible (showOpenReleaseBtn);
+
+        const int updatesSectionTop = settingsContent.getUpdatesSectionTop();
+        const int updatesBtnY = updatesSectionTop + kSettingsUpdatesHeaderTopGap + kSettingsUpdatesHeaderH + kSettingsUpdatesBtnTopGap;
+        const int updatesStatusY = updatesBtnY + kSettingsUpdatesBtnH + kSettingsUpdatesItemGap;
+        const int openReleaseBtnY = updatesStatusY + kSettingsUpdatesStatusH + kSettingsUpdatesItemGap;
+        const int contentHeight = showOpenReleaseBtn
+            ? (openReleaseBtnY + kSettingsUpdatesOpenBtnH + kSettingsContentBottomPad)
+            : (updatesStatusY + kSettingsUpdatesStatusH + kSettingsContentBottomPad);
         const int innerW = juce::jmax (1, vpW - kSettingsScrollBarGutter);
 
         if (settingsContent.getWidth() != innerW || settingsContent.getHeight() != contentHeight)
@@ -1943,6 +2078,11 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
                 showNoteNamesToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 4, contentW, kSettingsToggleH);
                 showGuideDotsToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 5, contentW, kSettingsToggleH);
             }
+
+            checkUpdatesButton.setBounds (contentX, updatesBtnY, contentW, kSettingsUpdatesBtnH);
+            updateStatusLabel.setBounds (contentX, updatesStatusY, contentW, kSettingsUpdatesStatusH);
+            if (showOpenReleaseBtn)
+                openReleaseButton.setBounds (contentX, openReleaseBtnY, contentW, kSettingsUpdatesOpenBtnH);
         }
     }
 }
@@ -1994,6 +2134,26 @@ void VloomAudioProcessorEditor::drawSettingsGearButton (juce::Graphics& g)
         : inactiveNoteColour.brighter (0.25f)).withMultipliedAlpha (visibilityAlpha);
     g.setColour (iconColour);
     g.fillPath (gearPath);
+
+    // 新バージョン検知時は歯車ボタン右上に通知ドットバッジを表示
+    if (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable)
+    {
+        const float badgeDiameter = gearButtonBounds.getWidth() * 0.27f;
+        const float badgeRadius = badgeDiameter * 0.5f;
+        const float badgeCx = gearButtonBounds.getRight() - badgeRadius * 0.85f;
+        const float badgeCy = gearButtonBounds.getY() + badgeRadius * 0.85f;
+        const juce::Rectangle<float> badgeRect (badgeCx - badgeRadius,
+                                                badgeCy - badgeRadius,
+                                                badgeDiameter,
+                                                badgeDiameter);
+
+        const float ringThickness = juce::jmax (1.2f, gearButtonBounds.getWidth() * 0.055f);
+        g.setColour (backgroundColour.withMultipliedAlpha (visibilityAlpha));
+        g.fillEllipse (badgeRect.expanded (ringThickness));
+
+        g.setColour (juce::Colour (0xfff43f5e).withMultipliedAlpha (visibilityAlpha));
+        g.fillEllipse (badgeRect);
+    }
 }
 
 void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
