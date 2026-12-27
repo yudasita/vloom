@@ -79,6 +79,28 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
 
+    layoutModeComboBox.addItem ("Circle of Fifths", 1);
+    layoutModeComboBox.addItem ("Chromatic Circle", 2);
+    layoutModeComboBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff141824));
+    layoutModeComboBox.setColour (juce::ComboBox::textColourId, juce::Colour (0xffe2e8f0));
+    layoutModeComboBox.setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff2e374d));
+    layoutModeComboBox.setColour (juce::ComboBox::buttonColourId, juce::Colour (0xff232a3b));
+    layoutModeComboBox.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xff94a3b8));
+    layoutModeComboBox.setColour (juce::ComboBox::focusedOutlineColourId, juce::Colour (0xff38bdf8));
+    layoutModeComboBox.onChange = [this]()
+    {
+        const int selectedId = layoutModeComboBox.getSelectedId();
+        if (selectedId <= 0)
+            return;
+
+        const int mode = juce::jlimit (0, 1, selectedId - 1);
+        audioProcessor.setLayoutMode (mode);
+        projection.setLayoutMode (static_cast<PerspectiveProjection::LayoutMode> (mode));
+        lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
+        repaint();
+    };
+    settingsContent.addAndMakeVisible (layoutModeComboBox);
+
     auto configureToggle = [this] (juce::ToggleButton& toggle, auto setter)
     {
         toggle.setColour (juce::ToggleButton::textColourId, juce::Colour (0xffcbd5e1));
@@ -581,7 +603,10 @@ namespace
     }
 
     // 指定したコード上に実際に描画されるポリゴン辺またはトライトーン軸が存在するかを判定
-    bool hasDrawnChordEdge (const ChordEvent& chord, int cA, int cB) noexcept
+    bool hasDrawnChordEdge (const ChordEvent& chord,
+                            int cA,
+                            int cB,
+                            PerspectiveProjection::LayoutMode layoutMode = PerspectiveProjection::LayoutMode::CircleOfFifths) noexcept
     {
         if (cA == cB || cA < 0 || cB < 0 || cA >= 12 || cB >= 12)
             return false;
@@ -593,11 +618,27 @@ namespace
         if (idx.size() == 2)
             return (idx[0] == cA && idx[1] == cB) || (idx[0] == cB && idx[1] == cA);
 
-        // 五度圏順ポリゴンの外周辺（隣接ペア）
-        for (size_t k = 0; k < idx.size(); ++k)
+        // 表示レイアウト順（五度圏順 / 半音環順）ポリゴンの外周辺（隣接ペア）
+        std::array<int, 12> ordered {};
+        const size_t count = std::min (idx.size(), ordered.size());
+        for (size_t k = 0; k < count; ++k)
+            ordered[k] = idx[k];
+
+        if (layoutMode != PerspectiveProjection::LayoutMode::CircleOfFifths)
         {
-            const int u = idx[k];
-            const int v = idx[(k + 1) % idx.size()];
+            std::sort (ordered.begin(),
+                       ordered.begin() + static_cast<std::array<int, 12>::difference_type> (count),
+                       [layoutMode] (int lhs, int rhs) noexcept
+                       {
+                           return PerspectiveProjection::circleIndexToDisplaySlot (lhs, layoutMode)
+                                < PerspectiveProjection::circleIndexToDisplaySlot (rhs, layoutMode);
+                       });
+        }
+
+        for (size_t k = 0; k < count; ++k)
+        {
+            const int u = ordered[k];
+            const int v = ordered[(k + 1) % count];
             if ((u == cA && v == cB) || (u == cB && v == cA))
                 return true;
         }
@@ -704,14 +745,16 @@ namespace
                 const int toA   = cA.toCircleIndex;
                 const int toB   = cB.toCircleIndex;
 
+                const auto layoutMode = projection.getLayoutMode();
+
                 const int distFrom = ChordEvent::circleDistance (fromA, fromB);
                 const int distTo   = ChordEvent::circleDistance (toA, toB);
                 if (distFrom <= 0 || distTo <= 0)
                     continue;
 
                 const bool isTritoneEvent = (distFrom == 6 || distTo == 6);
-                const bool hasFromEdge = hasDrawnChordEdge (fromChord, fromA, fromB);
-                const bool hasToEdge   = hasDrawnChordEdge (toChord, toA, toB);
+                const bool hasFromEdge = hasDrawnChordEdge (fromChord, fromA, fromB, layoutMode);
+                const bool hasToEdge   = hasDrawnChordEdge (toChord, toA, toB, layoutMode);
 
                 // 通常辺は始点・終点ともに描画辺であることを必須とし、
                 // トライトーン関連辺はトライトーン側が描画辺であれば、5和音以上等で非隣接となる2音先もリボン化する
@@ -721,11 +764,15 @@ namespace
                 if (! hasRequiredEdges)
                     continue;
 
-                // 非トライトーン辺は、五度圏上の向きが反転する折れ重なりや自己交差リボンを除外し、クリーンな凸面のみを残す
+                // 非トライトーン辺は、表示レイアウト上の向きが反転する折れ重なりや自己交差リボンを除外し、クリーンな凸面のみを残す
                 if (! isTritoneEvent)
                 {
-                    const int dFrom = IntervalSurface::signedCircleDelta (fromA, fromB);
-                    const int dTo   = IntervalSurface::signedCircleDelta (toA, toB);
+                    const int slotFromA = PerspectiveProjection::circleIndexToDisplaySlot (fromA, layoutMode);
+                    const int slotFromB = PerspectiveProjection::circleIndexToDisplaySlot (fromB, layoutMode);
+                    const int slotToA   = PerspectiveProjection::circleIndexToDisplaySlot (toA,   layoutMode);
+                    const int slotToB   = PerspectiveProjection::circleIndexToDisplaySlot (toB,   layoutMode);
+                    const int dFrom = IntervalSurface::signedCircleDelta (slotFromA, slotFromB);
+                    const int dTo   = IntervalSurface::signedCircleDelta (slotToA,   slotToB);
                     if (dFrom * dTo <= 0)
                         continue;
 
@@ -1792,6 +1839,19 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     }
 }
 
+juce::String VloomAudioProcessorEditor::getNoteNameForCircleIndex (int circleIdx) const
+{
+    const int normIdx = ((circleIdx % 12) + 12) % 12;
+    if (projection.getLayoutMode() == PerspectiveProjection::LayoutMode::Chromatic)
+    {
+        const int pitchClass = PerspectiveProjection::circleIndexToDisplaySlot (
+            normIdx, PerspectiveProjection::LayoutMode::Chromatic);
+        return chromaticNoteNames[static_cast<size_t> (pitchClass)];
+    }
+
+    return circleNoteNames[normIdx];
+}
+
 juce::Colour VloomAudioProcessorEditor::applyGlowImpulse (juce::Colour base, float impulse) const noexcept
 {
     const float imp = juce::jlimit (0.0f, 1.0f, impulse);
@@ -1896,7 +1956,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 
             g.setFont (boldFont);
             g.setColour (juce::Colours::white);
-            g.drawText (circleNoteNames[i], labelBounds, juce::Justification::centred);
+            g.drawText (getNoteNameForCircleIndex (i), labelBounds, juce::Justification::centred);
         }
         else
         {
@@ -1904,7 +1964,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
             g.setFont (regularFont);
             const juce::Colour textColour = isInChord ? pointColour.withAlpha (0.88f) : inactiveNoteColour;
             g.setColour (textColour);
-            g.drawText (circleNoteNames[i], labelBounds, juce::Justification::centred);
+            g.drawText (getNoteNameForCircleIndex (i), labelBounds, juce::Justification::centred);
         }
     }
 }
@@ -2130,14 +2190,17 @@ void VloomAudioProcessorEditor::syncSettingsFromProcessor()
     const int historySize = audioProcessor.getMaxHistorySize();
     const double quantizeMs = audioProcessor.getQuantizeWindowMs();
     const double arpeggioMs = audioProcessor.getArpeggioThresholdMs();
+    const int layoutMode = audioProcessor.getLayoutMode();
 
     chordHistory.setMaxHistorySize (static_cast<size_t> (historySize));
     chordDetector.setQuantizeWindowMs (quantizeMs);
     chordDetector.setArpeggioThresholdMs (arpeggioMs);
+    projection.setLayoutMode (static_cast<PerspectiveProjection::LayoutMode> (layoutMode));
 
     historySizeSlider.setValue (static_cast<double> (historySize), juce::dontSendNotification);
     quantizeWindowSlider.setValue (quantizeMs, juce::dontSendNotification);
     arpeggioThresholdSlider.setValue (arpeggioMs, juce::dontSendNotification);
+    layoutModeComboBox.setSelectedId (layoutMode + 1, juce::dontSendNotification);
 
     showIntervalSurfacesToggle.setToggleState (audioProcessor.getShowIntervalSurfaces(), juce::dontSendNotification);
     showVoiceLeadingToggle.setToggleState (audioProcessor.getShowVoiceLeading(), juce::dontSendNotification);
@@ -2163,11 +2226,12 @@ namespace
     constexpr int kSettingsToggleStep             = 23;
     constexpr int kSettingsContentBottomPad       = 8;
 
-    constexpr int kSettingsLayersSectionTop       = kSettingsContentTopPad + kSettingsSliderRowStep * 3 + kSettingsLayersSectionGap; // 148
-    constexpr int kSettingsLayersHeaderTop        = kSettingsLayersSectionTop + 2; // 150
-    constexpr int kSettingsToggleTop              = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsLayersToggleGap; // 178
-    constexpr int kSettingsCollapsedContentHeight = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsContentBottomPad; // 182
-    constexpr int kSettingsExpandedContentHeight  = kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsContentBottomPad; // 321
+    constexpr int kSettingsLayoutRowTop           = kSettingsContentTopPad + kSettingsSliderRowStep * 3; // 138
+    constexpr int kSettingsLayersSectionTop       = kSettingsLayoutRowTop + kSettingsSliderRowStep + kSettingsLayersSectionGap; // 192
+    constexpr int kSettingsLayersHeaderTop        = kSettingsLayersSectionTop + 2; // 194
+    constexpr int kSettingsToggleTop              = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsLayersToggleGap; // 222
+    constexpr int kSettingsCollapsedContentHeight = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsContentBottomPad; // 226
+    constexpr int kSettingsExpandedContentHeight  = kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsContentBottomPad; // 365
 }
 
 juce::Rectangle<float> VloomAudioProcessorEditor::SettingsContentComponent::getLayersHeaderBounds() const noexcept
@@ -2210,6 +2274,10 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
 
     g.drawText ("Arpeggio Window",
                 juce::Rectangle<float> (contentX, baseTop + rowStep * 2.0f, contentW, 16.0f),
+                juce::Justification::centredLeft, false);
+
+    g.drawText ("Layout Mode",
+                juce::Rectangle<float> (contentX, static_cast<float> (kSettingsLayoutRowTop), contentW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     // セクション区切り線 ＆ 折りたたみ可能な表示レイヤー設定見出し
@@ -2357,6 +2425,7 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
             historySizeSlider.setBounds (contentX, kSettingsContentTopPad + 16, contentW, 22);
             quantizeWindowSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep + 16, contentW, 22);
             arpeggioThresholdSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16, contentW, 22);
+            layoutModeComboBox.setBounds (contentX, kSettingsLayoutRowTop + 16, contentW, 22);
 
             if (showLayerToggles)
             {

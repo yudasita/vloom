@@ -221,6 +221,7 @@ private:
                                        float retractProgress = 0.0f);
     void drawForegroundChordLayer (juce::Graphics& g);
     void drawChordRingAndPolygon (juce::Graphics& g, const ChordEvent& chord, float effectiveAlpha, bool isForeground);
+    juce::String getNoteNameForCircleIndex (int circleIdx) const;
 
     /**
      * 発光インパルス（0.0f〜1.0f）に応じて OKLab 明度上昇と微かな白混色を適用した色を返す
@@ -267,6 +268,7 @@ private:
     juce::Slider historySizeSlider;
     juce::Slider quantizeWindowSlider;
     juce::Slider arpeggioThresholdSlider;
+    juce::ComboBox layoutModeComboBox;
 
     juce::ToggleButton showIntervalSurfacesToggle { "Interval Ribbons" };
     juce::ToggleButton showVoiceLeadingToggle { "Voice Leading Lines" };
@@ -296,6 +298,10 @@ private:
     // 五度圏順（Cから時計回り）の音名
     const juce::StringArray circleNoteNames
         { "C", "G", "D", "A", "E", "B", "Gb", "Db", "Ab", "Eb", "Bb", "F" };
+
+    // 半音環順（ピッチクラス 0=C から時計回り）の音名
+    const std::array<juce::String, 12> chromaticNoteNames
+        { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     
     // Studio Professional / Dark Slate カラーパレット
     const juce::Colour backgroundColour   { 0xff141720 }; // 深みのあるスレートチャコール
