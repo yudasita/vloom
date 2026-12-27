@@ -112,6 +112,7 @@ void VloomAudioProcessor::releaseResources()
 void VloomAudioProcessor::reset()
 {
     midiFifo.reset();
+    resetClearTrackingRequested.store (true, std::memory_order_release);
     QueuedMidiEvent event;
     event.type = QueuedMidiEvent::Type::allNotesOff;
     pushMidiEvent (event);
@@ -143,22 +144,84 @@ bool VloomAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 }
 #endif
 
-void VloomAudioProcessor::pushMidiEvent (const QueuedMidiEvent& event) noexcept
+bool VloomAudioProcessor::pushMidiEvent (const QueuedMidiEvent& event) noexcept
 {
     int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
     midiFifo.prepareToWrite (1, start1, size1, start2, size2);
 
+    const int written = size1 + size2;
     if (size1 > 0)
         midiFifoBuffer[static_cast<size_t> (start1)] = event;
     else if (size2 > 0)
         midiFifoBuffer[static_cast<size_t> (start2)] = event;
 
-    midiFifo.finishedWrite (size1 + size2);
+    midiFifo.finishedWrite (written);
+    return written > 0;
+}
+
+void VloomAudioProcessor::emitClearTrigger (int sampleOffset) noexcept
+{
+    QueuedMidiEvent clearEvent;
+    clearEvent.type = QueuedMidiEvent::Type::clearDisplay;
+    clearEvent.sampleOffset = sampleOffset;
+
+    if (! pushMidiEvent (clearEvent))
+    {
+        // FIFO が満杯の場合でもクリア要求を取りこぼさないようカウンターで通知する
+        clearTriggerCount.fetch_add (1, std::memory_order_release);
+    }
+}
+
+bool VloomAudioProcessor::isKeyswitchNoteHeld (int noteNumber) const noexcept
+{
+    if (noteNumber < 0 || noteNumber >= 128)
+        return false;
+
+    const auto wordIndex = static_cast<size_t> (noteNumber >> 6);
+    const uint64_t bit = uint64_t { 1 } << (noteNumber & 63);
+    return (heldKeyswitchNotes[wordIndex] & bit) != 0;
+}
+
+void VloomAudioProcessor::setKeyswitchNoteHeld (int noteNumber, bool isHeld) noexcept
+{
+    if (noteNumber < 0 || noteNumber >= 128)
+        return;
+
+    const auto wordIndex = static_cast<size_t> (noteNumber >> 6);
+    const uint64_t bit = uint64_t { 1 } << (noteNumber & 63);
+    if (isHeld)
+        heldKeyswitchNotes[wordIndex] |= bit;
+    else
+        heldKeyswitchNotes[wordIndex] &= ~bit;
+}
+
+void VloomAudioProcessor::clearHeldKeyswitchNotes() noexcept
+{
+    heldKeyswitchNotes = {};
 }
 
 void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     buffer.clear();
+
+    if (resetClearTrackingRequested.exchange (false, std::memory_order_acquire))
+    {
+        clearHeldKeyswitchNotes();
+        clearCcWasHigh = false;
+    }
+
+    const uint32_t configRevision = clearTriggerConfigRevision.load (std::memory_order_acquire);
+    if (configRevision != lastObservedClearConfigRevision)
+    {
+        lastObservedClearConfigRevision = configRevision;
+        // 設定変更時は前回 CC 状態をリセットする（押下中キースイッチの NoteOff 消費は維持）
+        clearCcWasHigh = false;
+    }
+
+    const auto clearMode = static_cast<ClearMidiTriggerMode> (
+        clampClearMidiTriggerMode (clearMidiTriggerModeAtomic.load (std::memory_order_relaxed)));
+    const int clearTargetNumber = clampClearMidiTriggerNumber (
+        clearMidiTriggerNumberAtomic.load (std::memory_order_relaxed));
 
     for (const auto metadata : midiMessages)
     {
@@ -171,36 +234,63 @@ void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
         if (message.isNoteOn())
         {
+            const int noteNumber = message.getNoteNumber();
+            if (clearMode == ClearMidiTriggerMode::Keyswitch && noteNumber == clearTargetNumber)
+            {
+                setKeyswitchNoteHeld (noteNumber, true);
+                emitClearTrigger (sampleOffset);
+                continue;
+            }
+
             event.type = QueuedMidiEvent::Type::noteOn;
-            event.noteOrController = static_cast<uint8_t> (message.getNoteNumber());
+            event.noteOrController = static_cast<uint8_t> (noteNumber);
             event.value = static_cast<uint8_t> (message.getVelocity());
             pushMidiEvent (event);
         }
         else if (message.isNoteOff())
         {
+            const int noteNumber = message.getNoteNumber();
+            if (isKeyswitchNoteHeld (noteNumber))
+            {
+                setKeyswitchNoteHeld (noteNumber, false);
+                continue;
+            }
+
             event.type = QueuedMidiEvent::Type::noteOff;
-            event.noteOrController = static_cast<uint8_t> (message.getNoteNumber());
+            event.noteOrController = static_cast<uint8_t> (noteNumber);
             event.value = static_cast<uint8_t> (message.getVelocity());
             pushMidiEvent (event);
         }
         else if (message.isAllNotesOff() || message.isAllSoundOff())
         {
+            clearHeldKeyswitchNotes();
+            clearCcWasHigh = false;
             event.type = QueuedMidiEvent::Type::allNotesOff;
             pushMidiEvent (event);
         }
         else if (message.isController())
         {
             const int ctrlNum = message.getControllerNumber();
+            const int ctrlVal = message.getControllerValue();
             if (ctrlNum == 120 || ctrlNum == 121 || ctrlNum == 123)
             {
+                clearHeldKeyswitchNotes();
+                clearCcWasHigh = false;
                 event.type = QueuedMidiEvent::Type::allNotesOff;
                 pushMidiEvent (event);
+            }
+            else if (clearMode == ClearMidiTriggerMode::ControlChange && ctrlNum == clearTargetNumber)
+            {
+                const bool isHigh = (ctrlVal >= 64);
+                if (isHigh && ! clearCcWasHigh)
+                    emitClearTrigger (sampleOffset);
+                clearCcWasHigh = isHigh;
             }
             else
             {
                 event.type = QueuedMidiEvent::Type::controlChange;
                 event.noteOrController = static_cast<uint8_t> (ctrlNum);
-                event.value = static_cast<uint8_t> (message.getControllerValue());
+                event.value = static_cast<uint8_t> (ctrlVal);
                 pushMidiEvent (event);
             }
         }
@@ -437,6 +527,34 @@ void VloomAudioProcessor::setThemeId (int id)
     setSettingProperty ("themeId", Theme::clampThemeId (id));
 }
 
+int VloomAudioProcessor::getClearMidiTriggerMode() const noexcept
+{
+    const int val = static_cast<int> (settingsState.getProperty ("clearMidiTriggerMode", defaultClearMidiTriggerMode));
+    return clampClearMidiTriggerMode (val);
+}
+
+void VloomAudioProcessor::setClearMidiTriggerMode (int mode)
+{
+    const int clamped = clampClearMidiTriggerMode (mode);
+    clearMidiTriggerModeAtomic.store (clamped, std::memory_order_relaxed);
+    clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
+    setSettingProperty ("clearMidiTriggerMode", clamped);
+}
+
+int VloomAudioProcessor::getClearMidiTriggerNumber() const noexcept
+{
+    const int val = static_cast<int> (settingsState.getProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber));
+    return clampClearMidiTriggerNumber (val);
+}
+
+void VloomAudioProcessor::setClearMidiTriggerNumber (int number)
+{
+    const int clamped = clampClearMidiTriggerNumber (number);
+    clearMidiTriggerNumberAtomic.store (clamped, std::memory_order_relaxed);
+    clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
+    setSettingProperty ("clearMidiTriggerNumber", clamped);
+}
+
 void VloomAudioProcessor::resetSettingsToDefaults()
 {
     settingsState.setProperty ("maxHistorySize", defaultMaxHistorySize, nullptr);
@@ -450,7 +568,12 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
     settingsState.setProperty ("showGuideDots", defaultShowGuideDots, nullptr);
     settingsState.setProperty ("themeId", defaultThemeId, nullptr);
+    settingsState.setProperty ("clearMidiTriggerMode", defaultClearMidiTriggerMode, nullptr);
+    settingsState.setProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber, nullptr);
     settingsState.setProperty ("presetId", juce::String (defaultPresetId), nullptr);
+    clearMidiTriggerModeAtomic.store (defaultClearMidiTriggerMode, std::memory_order_relaxed);
+    clearMidiTriggerNumberAtomic.store (defaultClearMidiTriggerNumber, std::memory_order_relaxed);
+    clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -483,6 +606,8 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
                 setShowGuideDots (static_cast<bool> (restored.getProperty ("showGuideDots", defaultShowGuideDots)));
                 setThemeId (static_cast<int> (restored.getProperty ("themeId", defaultThemeId)));
+                setClearMidiTriggerMode (static_cast<int> (restored.getProperty ("clearMidiTriggerMode", defaultClearMidiTriggerMode)));
+                setClearMidiTriggerNumber (static_cast<int> (restored.getProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber)));
 
                 // presetId が有効で現在のレイヤー構成と整合する場合のみ復元し、旧セッション等で未保存・不整合なら自動判定する
                 const juce::String matchedPresetId = detectMatchingPresetId();

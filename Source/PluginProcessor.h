@@ -26,7 +26,8 @@ struct QueuedMidiEvent
         noteOff = 2,
         controlChange = 3,
         allNotesOff = 4,
-        pitchWheel = 5
+        pitchWheel = 5,
+        clearDisplay = 6
     };
 
     Type type { Type::other };
@@ -96,6 +97,19 @@ public:
 
     static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
 
+    enum class ClearMidiTriggerMode : int
+    {
+        Off = 0,
+        ControlChange = 1,
+        Keyswitch = 2
+    };
+
+    static constexpr int defaultClearMidiTriggerMode = static_cast<int> (ClearMidiTriggerMode::Off);
+    static constexpr int defaultClearMidiTriggerNumber = 36; // C1 (middle C = C3)
+
+    static int clampClearMidiTriggerMode (int raw) noexcept { return juce::jlimit (0, 2, raw); }
+    static int clampClearMidiTriggerNumber (int raw) noexcept { return juce::jlimit (0, 127, raw); }
+
     // 表示プリセット定義（カラーテーマおよびタイミング系スライダーはプリセットから独立管理）
     // 将来的に自動露出 (#98) 等をこの構造体と applyPreset() に追加する
     struct DisplayPreset
@@ -155,6 +169,14 @@ public:
     int getThemeId() const noexcept;
     void setThemeId (int id);
 
+    int getClearMidiTriggerMode() const noexcept;
+    void setClearMidiTriggerMode (int mode);
+
+    int getClearMidiTriggerNumber() const noexcept;
+    void setClearMidiTriggerNumber (int number);
+
+    uint32_t getClearTriggerCount() const noexcept { return clearTriggerCount.load (std::memory_order_acquire); }
+
     void resetSettingsToDefaults();
 
     juce::ValueTree& getSettingsState() noexcept { return settingsState; }
@@ -191,7 +213,23 @@ private:
     juce::ValueTree settingsState { "VloomSettings" };
     std::atomic<uint32_t> settingsRevision { 1 };
 
-    void pushMidiEvent (const QueuedMidiEvent& event) noexcept;
+    // processBlock からロックフリーで参照するクリア用 MIDI トリガー設定・状態
+    std::atomic<int> clearMidiTriggerModeAtomic { defaultClearMidiTriggerMode };
+    std::atomic<int> clearMidiTriggerNumberAtomic { defaultClearMidiTriggerNumber };
+    std::atomic<uint32_t> clearTriggerConfigRevision { 0 };
+    std::atomic<uint32_t> clearTriggerCount { 0 };
+    std::atomic<bool> resetClearTrackingRequested { false };
+
+    // オーディオスレッド専用状態（processBlock 内でのみ更新）
+    uint32_t lastObservedClearConfigRevision { 0 };
+    bool clearCcWasHigh { false };
+    std::array<uint64_t, 2> heldKeyswitchNotes {};
+
+    bool pushMidiEvent (const QueuedMidiEvent& event) noexcept;
+    void emitClearTrigger (int sampleOffset) noexcept;
+    bool isKeyswitchNoteHeld (int noteNumber) const noexcept;
+    void setKeyswitchNoteHeld (int noteNumber, bool isHeld) noexcept;
+    void clearHeldKeyswitchNotes() noexcept;
     void setSettingProperty (const juce::Identifier& key, const juce::var& value);
     void setVisualSettingProperty (const juce::Identifier& key, const juce::var& value);
 
