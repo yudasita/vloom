@@ -316,12 +316,11 @@ void VloomAudioProcessor::setArpeggioThresholdMs (double ms)
 
 const std::array<VloomAudioProcessor::DisplayPreset, 4>& VloomAudioProcessor::getDisplayPresets() noexcept
 {
-    // 将来的に自動露出 (#98) 等のフィールドを追加可能（カラーテーマ・タイミング系は独立管理）
     static const std::array<DisplayPreset, 4> presets {{
-        { "standard", "Standard", defaultMaxHistorySize, defaultLayoutMode, defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames },
-        { "silk",     "Silk",     6,  0, true,  true,  false, false, true },
-        { "analysis", "Analysis", 12, 0, false, true,  true,  true,  true },
-        { "minimal",  "Minimal",  4,  0, false, false, false, true,  true }
+        { "standard", "Standard", defaultMaxHistorySize, defaultLayoutMode, defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames, defaultEnableAutoExposure },
+        { "silk",     "Silk",     6,  0, true,  true,  false, false, true,  true  },
+        { "analysis", "Analysis", 12, 0, false, true,  true,  true,  true,  false },
+        { "minimal",  "Minimal",  4,  0, false, false, false, true,  true,  false }
     }};
     return presets;
 }
@@ -345,6 +344,7 @@ juce::String VloomAudioProcessor::detectMatchingPresetId() const
     const bool pastChords   = getShowPastChords();
     const bool guides       = getShowGuides();
     const bool noteNames    = getShowNoteNames();
+    const bool autoExposure = getEnableAutoExposure();
 
     for (const auto& preset : getDisplayPresets())
     {
@@ -354,7 +354,8 @@ juce::String VloomAudioProcessor::detectMatchingPresetId() const
             && preset.showVoiceLeading == voiceLeading
             && preset.showPastChords == pastChords
             && preset.showGuides == guides
-            && preset.showNoteNames == noteNames)
+            && preset.showNoteNames == noteNames
+            && preset.enableAutoExposure == autoExposure)
         {
             return juce::String (preset.id);
         }
@@ -389,6 +390,7 @@ void VloomAudioProcessor::applyPreset (const juce::String& presetId)
     settingsState.setProperty ("showPastChords", preset->showPastChords, nullptr);
     settingsState.setProperty ("showGuides", preset->showGuides, nullptr);
     settingsState.setProperty ("showNoteNames", preset->showNoteNames, nullptr);
+    settingsState.setProperty ("enableAutoExposure", preset->enableAutoExposure, nullptr);
     settingsState.setProperty ("presetId", juce::String (preset->id), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
@@ -454,6 +456,16 @@ void VloomAudioProcessor::setShowNoteNames (bool show)
     setVisualSettingProperty ("showNoteNames", show);
 }
 
+bool VloomAudioProcessor::getEnableAutoExposure() const noexcept
+{
+    return static_cast<bool> (settingsState.getProperty ("enableAutoExposure", defaultEnableAutoExposure));
+}
+
+void VloomAudioProcessor::setEnableAutoExposure (bool enable)
+{
+    setVisualSettingProperty ("enableAutoExposure", enable);
+}
+
 int VloomAudioProcessor::getThemeId() const noexcept
 {
     const int val = static_cast<int> (settingsState.getProperty ("themeId", defaultThemeId));
@@ -505,6 +517,7 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowPastChords (static_cast<bool> (restored.getProperty ("showPastChords", defaultShowPastChords)));
                 setShowGuides (static_cast<bool> (restored.getProperty ("showGuides", defaultShowGuides)));
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
+                setEnableAutoExposure (static_cast<bool> (restored.getProperty ("enableAutoExposure", defaultEnableAutoExposure)));
                 setThemeId (static_cast<int> (restored.getProperty ("themeId", defaultThemeId)));
                 const int legacyMode = static_cast<int> (restored.getProperty ("clearMidiTriggerMode", 1));
                 const int restoredCc = (legacyMode == 0)

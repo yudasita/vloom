@@ -127,6 +127,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     configureToggle (showPastChordsToggle, &VloomAudioProcessor::setShowPastChords);
     configureToggle (showGuidesToggle, &VloomAudioProcessor::setShowGuides);
     configureToggle (showNoteNamesToggle, &VloomAudioProcessor::setShowNoteNames);
+    configureToggle (autoExposureToggle, &VloomAudioProcessor::setEnableAutoExposure);
 
     // 表示クリア用 MIDI CC トリガー設定（1行構成・空欄で無効 / 0〜127で有効）
     clearTriggerNumberEditor.setMultiLine (false);
@@ -154,7 +155,6 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         audioProcessor.setClearMidiTriggerNumber (targetNum);
         clearTriggerNumberEditor.setText (targetNum >= 0 ? juce::String (targetNum) : juce::String(), juce::dontSendNotification);
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
-        updateResetButtonVisibilities();
     };
     clearTriggerNumberEditor.onReturnKey = [this, commitClearCcNumber]()
     {
@@ -370,6 +370,10 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
                                 "Reset Note Name Labels to default",
                                 &VloomAudioProcessor::setShowNoteNames,
                                 VloomAudioProcessor::defaultShowNoteNames);
+    configureToggleResetButton (resetAutoExposureButton,
+                                "Reset Auto Exposure to default",
+                                &VloomAudioProcessor::setEnableAutoExposure,
+                                VloomAudioProcessor::defaultEnableAutoExposure);
     configureResetButton (resetClearTriggerNumberButton, "Reset Clear Trigger CC to default", [this]()
     {
         audioProcessor.setClearMidiTriggerNumber (VloomAudioProcessor::defaultClearMidiTriggerNumber);
@@ -461,6 +465,8 @@ void VloomAudioProcessorEditor::timerCallback()
 #endif
 
     // 各ピッチクラスの発音開始エッジ（false -> true）を検出して打鍵インパルスを立てる（高速再打鍵対応）
+    int soundingCount = 0;
+    float noteImpulseSum = 0.0f;
     for (int i = 0; i < 12; ++i)
     {
         const auto idx = static_cast<size_t> (i);
@@ -468,6 +474,58 @@ void VloomAudioProcessorEditor::timerCallback()
         if (isSounding && ! prevSoundingState[idx])
             noteAttackImpulse[idx] = 1.0f;
         prevSoundingState[idx] = isSounding;
+
+        if (isSounding)
+        {
+            ++soundingCount;
+            noteImpulseSum += noteAttackImpulse[idx];
+        }
+    }
+
+    // カメラ明順応（自動露出遅延）モデルの更新（60Hz フレームレート非依存）
+    const float glowFactor = getBackgroundGlowFactor();
+    if (audioProcessor.getEnableAutoExposure() && glowFactor > 0.01f)
+    {
+        const auto& currentChordState = chordDetector.getCurrentChordState();
+        const float noteDensity = juce::jlimit (0.0f, 0.72f, static_cast<float> (soundingCount) / 6.0f * 0.72f);
+        const float chordDensity = currentChordState.isDimmed
+            ? 0.0f
+            : juce::jlimit (0.0f, 0.28f, static_cast<float> (currentChordState.notes.size()) / 5.0f * 0.28f);
+        const float impulseEnergy = 0.58f * chordAttackImpulse
+            + 0.11f * juce::jmin (noteImpulseSum, 4.0f);
+        const float ribbonDensity = audioProcessor.getShowIntervalSurfaces()
+            ? (juce::jmin (static_cast<float> (chordHistory.size()) * 0.035f, 0.20f)
+               + (currentChordState.notes.size() >= 3 && ! currentChordState.isDimmed ? 0.10f : 0.0f))
+            : 0.0f;
+
+        const float instantLuminance = juce::jlimit (0.0f, 1.65f,
+                                                     (noteDensity + chordDensity + impulseEnergy + ribbonDensity) * glowFactor);
+
+        // 明順応（暗→明）は約0.42秒で追従し、暗順応（明→暗）は約1.25秒で緩やかに戻る
+        const float adaptTauSec = (instantLuminance > adaptedExposure) ? 0.42f : 1.25f;
+        const float adaptAlpha = 1.0f - std::exp (-dtSec / adaptTauSec);
+        adaptedExposure += (instantLuminance - adaptedExposure) * adaptAlpha;
+
+        // 瞬間光量が順応状態を上回った分（露出オーバー量）をトーンマッピングしてソフトクランプ
+        const float rawOverExposure = std::max (0.0f, instantLuminance - adaptedExposure);
+        const float targetBloom = rawOverExposure / (rawOverExposure + 0.55f);
+
+        // 立ち上がりをわずかに滑らかにして光学的なレンズ／網膜の応答に近づける
+        const float bloomTauSec = (targetBloom > exposureBloomLevel) ? 0.055f : 0.16f;
+        const float bloomAlpha = 1.0f - std::exp (-dtSec / bloomTauSec);
+        exposureBloomLevel += (targetBloom - exposureBloomLevel) * bloomAlpha;
+        if (exposureBloomLevel < 0.002f)
+            exposureBloomLevel = 0.0f;
+    }
+    else
+    {
+        const float releaseAlpha = 1.0f - std::exp (-dtSec / 0.18f);
+        adaptedExposure *= (1.0f - releaseAlpha);
+        exposureBloomLevel *= (1.0f - releaseAlpha);
+        if (adaptedExposure < 0.002f)
+            adaptedExposure = 0.0f;
+        if (exposureBloomLevel < 0.002f)
+            exposureBloomLevel = 0.0f;
     }
 
     // コード履歴キューのアニメーション更新
@@ -509,6 +567,9 @@ void VloomAudioProcessorEditor::paint (juce::Graphics& g)
     drawVoiceLeadingConnections (g);
     drawForegroundChordLayer (g);
 
+    // カメラ明順応（自動露出遅延）エフェクト（UIボタン・ドロワーより下のレイヤーのみに適用）
+    drawAutoExposureOverlay (g);
+
     // 右上のクリアボタン・設定アイコン（歯車ボタン）と右端サイドドロワーの描画
     drawClearButton (g);
     drawSettingsGearButton (g);
@@ -523,8 +584,11 @@ void VloomAudioProcessorEditor::drawBackgroundGuides (juce::Graphics& g)
     if (!audioProcessor.getShowGuides())
         return;
 
-    // 中心クロスヘア（消失点目盛）＆ガイドドット
-    g.setColour (activeTheme.guideGrid);
+    // 中心クロスヘア（消失点目盛）＆ガイドドット（明順応時は虹彩適応として背景ガイドをわずかに抑える）
+    const float irisDim = audioProcessor.getEnableAutoExposure()
+        ? (1.0f - juce::jlimit (0.0f, 0.28f, adaptedExposure * 0.20f))
+        : 1.0f;
+    g.setColour (activeTheme.guideGrid.withMultipliedAlpha (irisDim));
     const float crossLength = circleRadius * 0.06f;
     g.drawLine (circleCenter.x - crossLength, circleCenter.y, circleCenter.x + crossLength, circleCenter.y, circleThickness * 0.8f);
     g.drawLine (circleCenter.x, circleCenter.y - crossLength, circleCenter.x, circleCenter.y + crossLength, circleThickness * 0.8f);
@@ -2171,6 +2235,136 @@ namespace
         g.setGradientFill (glow);
         g.fillEllipse (center.x - radius, center.y - radius, radius * 2.0f, radius * 2.0f);
     }
+
+    // 加算合成風の白熱コア色を生成（外側ハローの彩度は維持し、高エネルギー中心部のみ白熱クリップさせる）
+    juce::Colour makeIncandescentCoreColour (juce::Colour vivid, float heat) noexcept
+    {
+        const float h = juce::jlimit (0.0f, 1.0f, heat);
+        if (h <= 0.001f)
+            return vivid;
+
+        HarmonicColour::OkLab lab = HarmonicColour::toOkLab (vivid);
+        lab.L = juce::jlimit (0.0f, 0.99f, lab.L + (0.99f - lab.L) * (0.42f + 0.52f * h));
+        const float chromaFade = 1.0f - 0.72f * h * h;
+        lab.a *= chromaFade;
+        lab.b *= chromaFade;
+        return HarmonicColour::fromOkLab (lab, vivid.getFloatAlpha());
+    }
+
+    // 逆二乗則に近い多段階減衰の加算風ポイントフレア（暗い背景に白膜を張らず光源周囲のみ発光）
+    void drawAdditiveRadialFlare (juce::Graphics& g,
+                                  juce::Point<float> center,
+                                  float radius,
+                                  juce::Colour vividColour,
+                                  float intensity)
+    {
+        if (radius <= 0.5f || intensity <= 0.002f)
+            return;
+
+        const juce::Colour coreHot = makeIncandescentCoreColour (vividColour, juce::jlimit (0.0f, 1.0f, 0.78f * intensity));
+        const juce::Colour midBright = makeIncandescentCoreColour (vividColour, juce::jlimit (0.0f, 1.0f, 0.32f * intensity));
+
+        juce::ColourGradient flare (
+            coreHot.withAlpha (juce::jlimit (0.0f, 0.92f, 0.74f * intensity)), center.x, center.y,
+            vividColour.withAlpha (0.0f), center.x + radius, center.y,
+            true);
+        flare.addColour (0.16, midBright.withAlpha (juce::jlimit (0.0f, 0.65f, 0.44f * intensity)));
+        flare.addColour (0.42, vividColour.withAlpha (juce::jlimit (0.0f, 0.32f, 0.19f * intensity)));
+        flare.addColour (0.72, vividColour.withAlpha (juce::jlimit (0.0f, 0.12f, 0.06f * intensity)));
+
+        g.setGradientFill (flare);
+        g.fillEllipse (center.x - radius, center.y - radius, radius * 2.0f, radius * 2.0f);
+    }
+}
+
+void VloomAudioProcessorEditor::drawAutoExposureOverlay (juce::Graphics& g)
+{
+    if (! audioProcessor.getEnableAutoExposure())
+        return;
+
+    const float glowFactor = getBackgroundGlowFactor();
+    const float strength = juce::jlimit (0.0f, 1.0f, exposureBloomLevel) * glowFactor;
+    if (strength <= 0.004f || circleRadius <= 4.0f)
+        return;
+
+    // 暗部への全画面ベールは張らず、アクティブな線分・頂点・音名のみを高彩度ハロー＋白熱コアで加算風に発光させる
+    const float clamped = strength / (strength + 0.48f);
+    const auto& chordState = chordDetector.getCurrentChordState();
+    const float defaultLineThickness = projection.getProjectedSize (pitchLine_thickness, 0.0f, 0.3f)
+                                     * 1.35f * (1.0f + 0.38f * chordAttackImpulse);
+
+    // 1. アクティブコード多角形のエッジに加算風の多層ブルーム＋白熱コアを重ねる
+    if (! chordState.isDimmed && cachedForegroundChord.circleIndices.size() >= 2)
+    {
+        for (size_t i = 0; i < cachedForegroundChord.circleIndices.size(); ++i)
+        {
+            const int idxA = cachedForegroundChord.circleIndices[i];
+            const auto startPt = projection.projectCircleIndex (idxA, 0.0f, 1.0f);
+
+            for (size_t j = i + 1; j < cachedForegroundChord.circleIndices.size(); ++j)
+            {
+                const int idxB = cachedForegroundChord.circleIndices[j];
+                const int dist = ChordEvent::circleDistance (idxA, idxB);
+                const auto endPt = projection.projectCircleIndex (idxB, 0.0f, 1.0f);
+                const juce::Line<float> line (startPt, endPt);
+
+                const juce::Colour vividCol = applyGlowImpulse (getIntervalColour (dist, 1.0f), 0.35f + 0.65f * clamped);
+                const juce::Colour sheathCol = makeIncandescentCoreColour (vividCol, 0.34f * clamped);
+                const juce::Colour hotCoreCol = makeIncandescentCoreColour (vividCol, 0.78f * clamped);
+
+                // 外層：高彩度の広がり（色味を失わない光学ハロー）
+                g.setColour (vividCol.withAlpha (juce::jlimit (0.0f, 0.14f, 0.09f * clamped)));
+                g.drawLine (line, defaultLineThickness * (5.2f + 3.2f * clamped));
+
+                // 中層：高輝度色光の拡散
+                g.setColour (vividCol.withAlpha (juce::jlimit (0.0f, 0.28f, 0.21f * clamped)));
+                g.drawLine (line, defaultLineThickness * (2.6f + 1.5f * clamped));
+
+                // 内層：加算飽和へ向かう明るいシース
+                g.setColour (sheathCol.withAlpha (juce::jlimit (0.0f, 0.48f, 0.38f * clamped)));
+                g.drawLine (line, defaultLineThickness * (1.45f + 0.45f * clamped));
+
+                // 芯線：白熱クリップした高エネルギーフィラメント
+                g.setColour (hotCoreCol.withAlpha (juce::jlimit (0.0f, 0.78f, 0.64f * clamped)));
+                g.drawLine (line, juce::jmax (0.9f, defaultLineThickness * 0.70f));
+            }
+        }
+    }
+
+    // 2. 発音中頂点ポイントに逆二乗減衰の加算風ポイントフレア＋白熱ピンポイントを描画
+    const bool showNoteNames = audioProcessor.getShowNoteNames();
+    for (int i = 0; i < 12; ++i)
+    {
+        if (! chordDetector.isCircleIndexSounding (i))
+            continue;
+
+        const bool isBass = (i == cachedForegroundChord.bassCircleIndex);
+        const float noteImp = noteAttackImpulse[static_cast<size_t> (i)];
+        const juce::Colour rawPt = isBass ? activeTheme.pointRoot : activeTheme.pointNormal;
+        const juce::Colour vividPt = applyGlowImpulse (isBass ? rawPt : activeTheme.accent,
+                                                       juce::jlimit (0.0f, 1.0f, 0.40f + 0.60f * clamped + 0.25f * noteImp));
+
+        const auto ringPt = projection.projectCircleIndex (i, 0.0f, 1.0f);
+        const float flareRadius = pitchPoint_radius * (4.8f + 4.8f * clamped + 1.4f * noteImp);
+        drawAdditiveRadialFlare (g, ringPt, flareRadius, vividPt, clamped);
+
+        const float hotDotRadius = pitchPoint_radius * (0.72f + 0.25f * clamped);
+        g.setColour (makeIncandescentCoreColour (vividPt, 0.85f * clamped)
+                         .withAlpha (juce::jlimit (0.0f, 0.82f, 0.62f * clamped)));
+        g.fillEllipse (ringPt.x - hotDotRadius, ringPt.y - hotDotRadius, hotDotRadius * 2.0f, hotDotRadius * 2.0f);
+
+        // 外周の音名ラベルにも色付きの極淡いフレアのみ添え、文字の視認性を保つ
+        if (showNoteNames)
+        {
+            const auto labelPt = projection.projectCircleIndex (i, 0.0f, 1.1f);
+            drawRadialGlow (g,
+                            labelPt,
+                            labelCircle_size * (0.72f + 0.18f * clamped),
+                            vividPt,
+                            juce::jlimit (0.0f, 0.22f, 0.16f * clamped),
+                            juce::jlimit (0.0f, 0.10f, 0.07f * clamped));
+        }
+    }
 }
 
 void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
@@ -2524,6 +2718,7 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleToggle (showPastChordsToggle);
     styleToggle (showGuidesToggle);
     styleToggle (showNoteNamesToggle);
+    styleToggle (autoExposureToggle);
 
     auto styleComboBox = [&] (juce::ComboBox& box)
     {
@@ -2582,6 +2777,7 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleResetButton (resetShowPastChordsButton);
     styleResetButton (resetShowGuidesButton);
     styleResetButton (resetShowNoteNamesButton);
+    styleResetButton (resetAutoExposureButton);
     styleResetButton (resetClearTriggerNumberButton);
 
 #if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
@@ -2631,6 +2827,7 @@ void VloomAudioProcessorEditor::syncSettingsFromProcessor()
     showPastChordsToggle.setToggleState (audioProcessor.getShowPastChords(), juce::dontSendNotification);
     showGuidesToggle.setToggleState (audioProcessor.getShowGuides(), juce::dontSendNotification);
     showNoteNamesToggle.setToggleState (audioProcessor.getShowNoteNames(), juce::dontSendNotification);
+    autoExposureToggle.setToggleState (audioProcessor.getEnableAutoExposure(), juce::dontSendNotification);
 
     const int clearNumber = audioProcessor.getClearMidiTriggerNumber();
     if (! clearTriggerNumberEditor.hasKeyboardFocus (true))
@@ -2753,7 +2950,7 @@ namespace
 int VloomAudioProcessorEditor::SettingsContentComponent::getMidiClearSectionTop() const noexcept
 {
     return expanded
-        ? (kSettingsToggleTop + kSettingsToggleStep * 4 + kSettingsToggleH + kSettingsMidiClearSectionGap)
+        ? (kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsMidiClearSectionGap)
         : (kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsMidiClearSectionGap);
 }
 
@@ -3178,6 +3375,7 @@ void VloomAudioProcessorEditor::updateResetButtonVisibilities()
     resetShowPastChordsButton.setVisible (showDetails && audioProcessor.getShowPastChords() != VloomAudioProcessor::defaultShowPastChords);
     resetShowGuidesButton.setVisible (showDetails && audioProcessor.getShowGuides() != VloomAudioProcessor::defaultShowGuides);
     resetShowNoteNamesButton.setVisible (showDetails && audioProcessor.getShowNoteNames() != VloomAudioProcessor::defaultShowNoteNames);
+    resetAutoExposureButton.setVisible (showDetails && audioProcessor.getEnableAutoExposure() != VloomAudioProcessor::defaultEnableAutoExposure);
     resetClearTriggerNumberButton.setVisible (audioProcessor.getClearMidiTriggerNumber() != VloomAudioProcessor::defaultClearMidiTriggerNumber);
 }
 
@@ -3244,8 +3442,10 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
         showPastChordsToggle.setVisible (showDetails);
         showGuidesToggle.setVisible (showDetails);
         showNoteNamesToggle.setVisible (showDetails);
-        clearTriggerNumberEditor.setVisible (true);
+        autoExposureToggle.setVisible (showDetails);
         updateResetButtonVisibilities();
+
+        clearTriggerNumberEditor.setVisible (true);
 
         const bool showOpenReleaseBtn = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
         openReleaseButton.setVisible (showOpenReleaseBtn);
@@ -3326,6 +3526,7 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
                 placeToggleRow (showPastChordsToggle, resetShowPastChordsButton, 2);
                 placeToggleRow (showGuidesToggle, resetShowGuidesButton, 3);
                 placeToggleRow (showNoteNamesToggle, resetShowNoteNamesButton, 4);
+                placeToggleRow (autoExposureToggle, resetAutoExposureButton, 5);
             }
 
             resetClearTriggerNumberButton.setBounds (resetBtnX, midiClearRowY + (kSettingsMidiClearRowH - kSettingsResetBtnH) / 2, kSettingsResetBtnW, kSettingsResetBtnH);
@@ -3367,6 +3568,8 @@ void VloomAudioProcessorEditor::clearDisplay()
     noteAttackImpulse.fill (0.0f);
     prevSoundingState.fill (false);
     chordAttackImpulse = 0.0f;
+    adaptedExposure = 0.0f;
+    exposureBloomLevel = 0.0f;
     repaint();
 }
 
