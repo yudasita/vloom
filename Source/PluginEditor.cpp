@@ -354,8 +354,32 @@ void VloomAudioProcessorEditor::drawVoiceLeadingConnections (juce::Graphics& g)
 //==============================================================================
 namespace
 {
-    // グラデーションの中間ストップ数（色相が大きく動く遷移でも段差が見えないよう細かく取る）
-    constexpr int kSurfaceInnerStops = 8;
+    // 知覚均等グラデーションの中間ストップ数（光膜リボン・声部線で共通利用）
+    constexpr int kGradientInnerStops = 8;
+
+    template <typename ColourAtFn>
+    juce::ColourGradient makePerceptualGradient (juce::Point<float> pStart,
+                                                 juce::Point<float> pEnd,
+                                                 int innerStops,
+                                                 ColourAtFn&& colourAt)
+    {
+        juce::Point<float> safeEnd = pEnd;
+        if (pStart.getDistanceFrom (safeEnd) < 1.5f)
+            safeEnd.y += 1.5f;
+
+        juce::ColourGradient grad (
+            colourAt (0.0f), pStart.x,  pStart.y,
+            colourAt (1.0f), safeEnd.x, safeEnd.y,
+            false);
+
+        for (int s = 1; s <= innerStops; ++s)
+        {
+            const float frac = static_cast<float> (s) / static_cast<float> (innerStops + 1);
+            grad.addColour (static_cast<double> (frac), colourAt (frac));
+        }
+
+        return grad;
+    }
 
     // 最新遷移のみに重ねるラジアル光沢の強さ・白への混色
     constexpr float kSheenAlphaScale = 0.32f;
@@ -1148,22 +1172,16 @@ void VloomAudioProcessorEditor::fillSurfaceWithAurora (
     const juce::Path& shapePath,
     const IntervalSurface::AuroraFill& fill)
 {
-    juce::Point<float> axisEnd = fill.axisEnd;
-    if (fill.axisStart.getDistanceFrom (axisEnd) < 1.5f)
-        axisEnd.y += 1.5f;
-
-    juce::ColourGradient grad (
-        getSurfaceColour (style, fill.tStart, fill.alphaStart), fill.axisStart.x, fill.axisStart.y,
-        getSurfaceColour (style, fill.tEnd,   fill.alphaEnd),   axisEnd.x,        axisEnd.y,
-        false);
-
-    for (int s = 1; s <= kSurfaceInnerStops; ++s)
-    {
-        const float frac = static_cast<float> (s) / static_cast<float> (kSurfaceInnerStops + 1);
-        const float tVal = fill.tStart + (fill.tEnd - fill.tStart) * frac;
-        const float aVal = fill.alphaStart + (fill.alphaEnd - fill.alphaStart) * frac;
-        grad.addColour (static_cast<double> (frac), getSurfaceColour (style, tVal, aVal));
-    }
+    const juce::ColourGradient grad = makePerceptualGradient (
+        fill.axisStart,
+        fill.axisEnd,
+        kGradientInnerStops,
+        [&] (float frac)
+        {
+            const float tVal = fill.tStart + (fill.tEnd - fill.tStart) * frac;
+            const float aVal = fill.alphaStart + (fill.alphaEnd - fill.alphaStart) * frac;
+            return getSurfaceColour (style, tVal, aVal);
+        });
 
     g.setGradientFill (grad);
     g.fillPath (shapePath);
@@ -1176,8 +1194,8 @@ void VloomAudioProcessorEditor::fillSurfaceWithAurora (
     if (sheenAlpha < 0.003f)
         return;
 
-    const juce::Colour midCol = getSurfaceColour (style, fill.tMid, 1.0f)
-                                    .interpolatedWith (juce::Colours::white, kSheenWhiteMix);
+    const juce::Colour midCol = HarmonicColour::interpolateLab (
+        getSurfaceColour (style, fill.tMid, 1.0f), juce::Colours::white, kSheenWhiteMix);
     const juce::Point<float> rimPt = fill.sheenCenter + juce::Point<float> (fill.sheenRadius, 0.0f);
     juce::ColourGradient radialSheen (
         midCol.withAlpha (sheenAlpha), fill.sheenCenter.x, fill.sheenCenter.y,
@@ -1223,7 +1241,7 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         {
             const int dist = juce::jlimit (1, 6, conn.circleDistance);
             outStart = pitchLine_colours[static_cast<size_t> (dist)];
-            outEnd   = outStart.brighter (0.2f);
+            outEnd   = HarmonicColour::interpolateLab (outStart, juce::Colours::white, 0.16f);
         }
     };
 
@@ -1257,7 +1275,7 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
             alphaBoost = 1.20f;
             aerialResistance = 0.62f;
             rawStartColour = pitchLine_colours[6]; // クリムゾンローズ（緊張）
-            rawEndColour   = pitchLine_colours[1].interpolatedWith (pitchLine_colours[4], 0.45f); // シアン〜ミント（解決）
+            rawEndColour   = HarmonicColour::interpolate (pitchLine_colours[1], pitchLine_colours[4], 0.45f); // シアン〜ミント（解決）
             break;
         }
         case VoiceLeadingConnection::Type::Stepwise:
@@ -1277,7 +1295,7 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
             aerialResistance = 0.0f;
             const int dist = juce::jlimit (1, 6, conn.circleDistance > 0 ? conn.circleDistance : 2);
             rawStartColour = pitchLine_colours[static_cast<size_t> (dist)];
-            rawEndColour   = pointColour.interpolatedWith (rawStartColour, 0.4f);
+            rawEndColour   = HarmonicColour::interpolateLab (pointColour, rawStartColour, 0.4f);
             break;
         }
     }
@@ -1295,17 +1313,25 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
                                                conn.fromCircleIndex,     conn.toCircleIndex });
     if (tint != surfaceLineTints.end())
     {
-        rawStartColour = rawStartColour.interpolatedWith (tint->second.colFrom, kLineRibbonTintMix);
-        rawEndColour   = rawEndColour.interpolatedWith   (tint->second.colTo,   kLineRibbonTintMix);
+        rawStartColour = HarmonicColour::interpolateLab (rawStartColour, tint->second.colFrom, kLineRibbonTintMix);
+        rawEndColour   = HarmonicColour::interpolateLab (rawEndColour,   tint->second.colTo,   kLineRibbonTintMix);
     }
 
     const float finalFromAlpha = juce::jlimit (0.0f, 1.0f, fromAlpha * alphaBoost);
     const float finalToAlpha   = juce::jlimit (0.0f, 1.0f, toAlpha   * alphaBoost);
     const float strokeWidth    = std::max (0.75f, baseThickness * thicknessMultiplier);
 
-    // 始点（奥 fromZ）と終点（手前 toZ）それぞれに深度に応じた空気遠近法（彩度低下＋背景スレートブレンド）を適用
-    const juce::Colour startColour = applyAerialPerspective (rawStartColour, fromZ, 1.0f, aerialResistance);
-    const juce::Colour endColour   = applyAerialPerspective (rawEndColour,   toZ,   1.0f, aerialResistance);
+    // 始点（奥 fromZ）から終点（手前 toZ）へ OKLCH 補間＋深度に応じた空気遠近法を事前サンプルし、
+    // 多層ブルーム全体で同じ知覚グラデーションを共有する
+    constexpr int kThreadTotalStops = kGradientInnerStops + 2;
+    std::array<juce::Colour, kThreadTotalStops> threadBaseColours;
+    for (int i = 0; i < kThreadTotalStops; ++i)
+    {
+        const float frac = static_cast<float> (i) / static_cast<float> (kThreadTotalStops - 1);
+        const float zAtT = fromZ + (toZ - fromZ) * frac;
+        const juce::Colour colAtT = HarmonicColour::interpolate (rawStartColour, rawEndColour, frac);
+        threadBaseColours[static_cast<size_t> (i)] = applyAerialPerspective (colAtT, zAtT, 1.0f, aerialResistance);
+    }
 
     const juce::Line<float> line (pFrom, pTo);
 
@@ -1319,10 +1345,19 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
 
     auto drawGradientLayer = [&] (float width, float fromAlphaScale, float toAlphaScale)
     {
-        juce::ColourGradient grad (
-            startColour.withMultipliedAlpha (finalFromAlpha * fromAlphaScale), pFrom.x, pFrom.y,
-            endColour.withMultipliedAlpha   (finalToAlpha   * toAlphaScale),   pTo.x,   pTo.y,
-            false);
+        const float aFrom = finalFromAlpha * fromAlphaScale;
+        const float aTo   = finalToAlpha   * toAlphaScale;
+        const juce::ColourGradient grad = makePerceptualGradient (
+            pFrom,
+            pTo,
+            kGradientInnerStops,
+            [&] (float frac)
+            {
+                const int idx = juce::jlimit (0, kThreadTotalStops - 1,
+                                              static_cast<int> (std::lround (frac * static_cast<float> (kThreadTotalStops - 1))));
+                const float alphaAtT = aFrom + (aTo - aFrom) * frac;
+                return threadBaseColours[static_cast<size_t> (idx)].withMultipliedAlpha (alphaAtT);
+            });
         g.setGradientFill (grad);
         g.drawLine (line, width);
     };
@@ -1353,17 +1388,24 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     const float toCoreSharpness   = std::max (0.04f, 1.0f - toBlur   * 0.88f);
 
     // 芯線の白飛びを抑え、元の色彩（調和カラー）の深みを主体に残す上品なハイライト
-    const juce::Colour coreStart = applyAerialPerspective (
-        rawStartColour.interpolatedWith (juce::Colours::white, 0.35f * (1.0f - fromFog * 0.6f)),
-        fromZ, finalFromAlpha * 0.82f * fromCoreSharpness, aerialResistance);
-    const juce::Colour coreEnd = applyAerialPerspective (
-        rawEndColour.interpolatedWith (juce::Colours::white, 0.38f * (1.0f - toFog * 0.6f)),
-        toZ, finalToAlpha * 0.90f * toCoreSharpness, aerialResistance);
+    const juce::Colour coreRawStart = HarmonicColour::interpolateLab (
+        rawStartColour, juce::Colours::white, 0.35f * (1.0f - fromFog * 0.6f));
+    const juce::Colour coreRawEnd = HarmonicColour::interpolateLab (
+        rawEndColour, juce::Colours::white, 0.38f * (1.0f - toFog * 0.6f));
+    const float coreAlphaFrom = finalFromAlpha * 0.82f * fromCoreSharpness;
+    const float coreAlphaTo   = finalToAlpha   * 0.90f * toCoreSharpness;
 
-    juce::ColourGradient coreGrad (
-        coreStart, pFrom.x, pFrom.y,
-        coreEnd,   pTo.x,   pTo.y,
-        false);
+    const juce::ColourGradient coreGrad = makePerceptualGradient (
+        pFrom,
+        pTo,
+        kGradientInnerStops,
+        [&] (float frac)
+        {
+            const float zAtT = fromZ + (toZ - fromZ) * frac;
+            const float alphaAtT = coreAlphaFrom + (coreAlphaTo - coreAlphaFrom) * frac;
+            const juce::Colour colAtT = HarmonicColour::interpolate (coreRawStart, coreRawEnd, frac);
+            return applyAerialPerspective (colAtT, zAtT, alphaAtT, aerialResistance);
+        });
     g.setGradientFill (coreGrad);
     g.drawLine (line, coreWidth);
 
@@ -1371,7 +1413,7 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     if (isLatestTransition)
     {
         const float dotGlowRadius = strokeWidth * 1.35f;
-        g.setColour (endColour.withMultipliedAlpha (finalToAlpha * 0.32f));
+        g.setColour (threadBaseColours.back().withMultipliedAlpha (finalToAlpha * 0.32f));
         g.fillEllipse (pTo.x - dotGlowRadius, pTo.y - dotGlowRadius, dotGlowRadius * 2.0f, dotGlowRadius * 2.0f);
     }
 }
