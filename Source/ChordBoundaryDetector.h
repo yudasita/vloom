@@ -418,6 +418,13 @@ private:
         }
     }
 
+    /** 前コード確定時点から継続保持されているノートを staleHeldNotes に隔離する
+        （ペダル踏み直し時とノンペダル時の新規和音打鍵で共通の状態遷移） */
+    void isolateCommittedHeldNotesAsStale()
+    {
+        staleHeldNotes = committedHeldNotes;
+    }
+
     double quantizeWindowMs { 60.0 };
     double windowStartTimeMs { 0.0 };
     bool isWindowOpen { false };
@@ -447,7 +454,7 @@ private:
     std::set<int> accumulatedNotes;
     std::set<int> sustainedNotes;
     std::set<int> repedalNotes;              // ペダルOFF後の踏み直し猶予中に新規打鍵された仮想サスティン音
-    std::set<int> staleHeldNotes;            // ペダルOFF前から押しっぱなしの直前コード由来ノート（次コード混入防止用）
+    std::set<int> staleHeldNotes;            // 前コードから押しっぱなしの直前コード由来ノート（次コード混入防止用）
     std::set<int> committedHeldNotes;        // 直前のコード確定時点から継続して押鍵されているノート
     std::vector<int> notesInCurrentWindow;   // 現在のクオンタイズ窓内に新規打鍵された音
 
@@ -764,7 +771,7 @@ private:
 
             // 直前のコード確定時点から押しっぱなしになっている古いノートを除外対象（staleHeldNotes）として記録し、
             // ペダルOFF直前に新しく打鍵されたノート（後踏みペダル用の新和音など）のみを抽出する
-            staleHeldNotes = committedHeldNotes;
+            isolateCommittedHeldNotesAsStale();
             std::vector<int> newlyHeldNotes;
             for (int n : currentlyHeldNotes)
             {
@@ -952,12 +959,50 @@ private:
 
         checkAndExpireInitialArpeggio (currentTimeMs);
 
+        const std::set<int> uniqueWindowNotes (notesInCurrentWindow.begin(), notesInCurrentWindow.end());
+        const bool isMultiNoteStrike = hasActiveCommittedChord
+                                    && (uniqueWindowNotes.size() >= static_cast<size_t> (std::max (minNotesForChord, 2)));
+
         // 既にアクティブなコードがある状態で再び複数音がまとめて打鍵された場合（反復打鍵・別和音ストローク）は、
         // 初期アルペジオ構築フェーズを終了する（初回ブロック和音＋直後の上声アルペジオ追加は arpeggioThresholdMs まで許容）
-        if (hasActiveCommittedChord && numNewNotes >= minNotesForChord)
+        if (isMultiNoteStrike)
         {
             isInitialArpeggioForPedalAllowed = false;
             isBuildingInitialChord = false;
+
+            if (!isPedalDown)
+            {
+                // ペダル踏み直し時（handlePedalChange）と同一の状態遷移で、
+                // 前コード由来の残存保持音を隔離し、今回の新規打鍵群から新和音候補を再構築する。
+                isolateCommittedHeldNotesAsStale();
+                accumulatedNotes = uniqueWindowNotes;
+                if (isInRepedalWindow)
+                {
+                    for (int n : repedalNotes)
+                    {
+                        if (staleHeldNotes.find (n) == staleHeldNotes.end())
+                            accumulatedNotes.insert (n);
+                    }
+                }
+                isNewChordStrike = true;
+
+                uniquePitchClasses.clear();
+                for (int n : accumulatedNotes)
+                    uniquePitchClasses.insert (ChordEvent::normalizePitchClass (n));
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                if (debugLogger != nullptr)
+                {
+                    debugLogger->logDecision (
+                        DebugMidiLogger::Category::Decision,
+                        currentTimeMs,
+                        "multi-note strike isolated previous held notes (winNotes="
+                        + DebugMidiLogger::formatNoteList (notesInCurrentWindow)
+                        + ", acc=" + DebugMidiLogger::formatNoteSet (accumulatedNotes)
+                        + (staleHeldNotes.empty() ? juce::String() : (", stale=" + DebugMidiLogger::formatNoteSet (staleHeldNotes))) + ")");
+                }
+#endif
+            }
 #if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
             if (debugLogger != nullptr)
             {
