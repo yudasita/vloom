@@ -116,28 +116,24 @@ public:
                     case 4: score += 2.5f; break;  // 長3度 / 短6度（明るい協和）
                     case 2: score -= 1.5f; break;  // 長2度 / 短7度（全音の穏やかな緊張）
                     case 5: score -= 4.5f; break;  // 短2度 / 長7度（半音の鋭い不協和・濁り）
-                    case 6: score -= 2.5f; break;  // 増4度 / 減5度（トライトーン緊張）
+                    case 6: score -= 1.0f; break;  // 増4度 / 減5度（機能和声上の軽い緊張；半音衝突と区別）
                     default: break;
                 }
             }
         }
 
-        // 2. メジャー三和音 / マイナー三和音およびドミナント7thの骨格ボーナス（ビットマスクによるO(1)判定）
-        bool triadBonusApplied = false;
-        bool dom7BonusApplied = false;
+        // 2. メジャー三和音 / マイナー三和音の骨格ボーナス（ビットマスクによるO(1)判定）
         for (int root : uniquePcs)
         {
             const int majorThird = (root + 4) % 12;
             const int minorThird = (root + 3) % 12;
             const int fifth = (root + 7) % 12;
-            const int minorSeventh = (root + 10) % 12;
 
             const bool hasFifth = (pcMask & (1u << fifth)) != 0;
             const bool hasM3    = (pcMask & (1u << majorThird)) != 0;
             const bool hasm3    = (pcMask & (1u << minorThird)) != 0;
-            const bool hasm7    = (pcMask & (1u << minorSeventh)) != 0;
 
-            if (!triadBonusApplied && hasFifth && (hasM3 || hasm3))
+            if (hasFifth && (hasM3 || hasm3))
             {
                 score += 5.0f;
 
@@ -146,19 +142,8 @@ public:
                 if (bassPc == root)
                     score += 2.0f;
 
-                triadBonusApplied = true;
-            }
-
-            // ドミナント7th（長三和音 + 短7度）は機能和声上の独立した安定和音として評価する
-            // （トライトーンと短7度の減点分を補い、G7等の離鍵・保持時に第7音が倚音誤認されるのを防ぐ）
-            if (!dom7BonusApplied && hasFifth && hasM3 && hasm7)
-            {
-                score += 1.5f;
-                dom7BonusApplied = true;
-            }
-
-            if (triadBonusApplied && dom7BonusApplied)
                 break;
+            }
         }
 
         // 3. 実音での半音ぶつかり（隣接短2度）ペナルティ
@@ -296,7 +281,6 @@ public:
         isWindowOpen = false;
         windowStartTimeMs = 0.0;
         lastCommitTimeMs = -9999.0;
-        pedalChordCommitTimeMs = -9999.0;
         lastNoteOnTimeMs = -9999.0;
         lastTopNote = -1;
         lastTopNoteTimeMs = -9999.0;
@@ -311,7 +295,9 @@ public:
 private:
     void checkAndExpireInitialArpeggio (double currentTimeMs) noexcept
     {
-        if (isBuildingInitialChord && lastNoteOnTimeMs > 0.0 && (currentTimeMs - lastNoteOnTimeMs >= arpeggioThresholdMs))
+        if ((isBuildingInitialChord || isInitialArpeggioForPedalAllowed)
+            && lastNoteOnTimeMs > 0.0
+            && (currentTimeMs - lastNoteOnTimeMs >= arpeggioThresholdMs))
         {
             isBuildingInitialChord = false;
             isInitialArpeggioForPedalAllowed = false;
@@ -351,7 +337,7 @@ private:
         std::vector<int> remainingNotes = currentState.notes;
         remainingNotes.erase (std::remove (remainingNotes.begin(), remainingNotes.end(), pendingNote), remainingNotes.end());
 
-        if (remainingNotes.size() < static_cast<size_t> (minNotesForChord))
+        if (remainingNotes.size() < static_cast<size_t> (std::max (minNotesForChord, 3)))
             return;
 
         const float currentStability = calculateChordStability (currentState.notes);
@@ -416,7 +402,6 @@ private:
     UpdateChordCallback onUpdateChord;
 
     double lastCommitTimeMs { -9999.0 };
-    double pedalChordCommitTimeMs { -9999.0 }; // ペダル踏下中に onNewChord が確定した時刻（上声アルペジオ追加許容窓用）
     int pendingAppoggiaturaOffNote { -1 };     // 離鍵後の微小猶予中に保留している倚音・掛留音候補
     double pendingAppoggiaturaOffTimeMs { -9999.0 };
     double syncopationThresholdMs { 400.0 }; // 後踏みペダル（シンコペーション・ペダル）許容時間窓(ms)
@@ -502,17 +487,6 @@ private:
             {
                 if (isInitialArpeggioForPedalAllowed && (elapsedSinceLastNote <= arpeggioThresholdMs))
                 {
-                    isArpeggioContinuation = true;
-                }
-                else if (!isWindowOpen && !isNewChordStrike
-                         && hasActiveCommittedChord && !currentState.notes.empty()
-                         && noteNumber > currentState.notes.back()
-                         && (elapsedSinceLastNote <= arpeggioThresholdMs)
-                         && pedalChordCommitTimeMs > 0.0
-                         && (currentTimeMs - pedalChordCommitTimeMs) <= arpeggioThresholdMs)
-                {
-                    // ペダル踏下中にブロック和音（例: G-B-D）が先に確定した直後、
-                    // arpeggioThresholdMs 以内に最高音より上へ追加された単音（例: F）を同一コード成長として許容する
                     isArpeggioContinuation = true;
                 }
             }
@@ -614,7 +588,7 @@ private:
                 std::vector<int> remainingNotes = currentState.notes;
                 remainingNotes.erase (std::remove (remainingNotes.begin(), remainingNotes.end(), noteNumber), remainingNotes.end());
 
-                if (remainingNotes.size() >= static_cast<size_t> (minNotesForChord))
+                if (remainingNotes.size() >= static_cast<size_t> (std::max (minNotesForChord, 3)))
                 {
                     const float currentStability = calculateChordStability (currentState.notes);
                     const float remainingStability = calculateChordStability (remainingNotes);
@@ -653,14 +627,12 @@ private:
                 repedalNotes.clear();
             }
             isInitialArpeggioForPedalAllowed = true;
-            pedalChordCommitTimeMs = -9999.0;
-        }
+            }
         else if (isPedalDown && !down)
         {
             // ペダルが離された（OFF）
             isInitialArpeggioForPedalAllowed = true;
-            pedalChordCommitTimeMs = -9999.0;
-            clearPendingAppoggiaturaOff();
+                clearPendingAppoggiaturaOff();
             pedalReleasedSinceLastChord = true;
             sustainedNotes.clear();
 
@@ -761,7 +733,6 @@ private:
         isBuildingInitialChord = false;
         lastTopNote = -1;
         lastTopNoteTimeMs = -9999.0;
-        pedalChordCommitTimeMs = -9999.0;
         clearPendingAppoggiaturaOff();
         refreshSoundingNotes();
 
@@ -789,15 +760,19 @@ private:
         for (int n : accumulatedNotes)
             uniquePitchClasses.insert (ChordEvent::normalizePitchClass (n));
 
-        const double elapsedSinceLastNote = (lastNoteOnTimeMs > 0.0) ? (currentTimeMs - lastNoteOnTimeMs) : 99999.0;
-        if (numNewNotes >= 3 || (numNewNotes >= minNotesForChord && elapsedSinceLastNote > arpeggioThresholdMs))
+        checkAndExpireInitialArpeggio (currentTimeMs);
+
+        // 既にアクティブなコードがある状態で再び複数音がまとめて打鍵された場合（反復打鍵・別和音ストローク）は、
+        // 初期アルペジオ構築フェーズを終了する（初回ブロック和音＋直後の上声アルペジオ追加は arpeggioThresholdMs まで許容）
+        if (hasActiveCommittedChord && numNewNotes >= minNotesForChord)
         {
-            // 同時打鍵で完全な和音が鳴らされた場合（和音ストローク）、アルペジオ初期構築は完了
             isInitialArpeggioForPedalAllowed = false;
             isBuildingInitialChord = false;
         }
-
-        checkAndExpireInitialArpeggio (currentTimeMs);
+        else if (numNewNotes >= 3)
+        {
+            isBuildingInitialChord = false;
+        }
 
         // =========================================================================
         // Issue 47: メロディ・経過音（非和声音）の自動判定とコード安定度に基づく後追い解決
@@ -893,7 +868,7 @@ private:
                         lastCommitTimeMs = currentTimeMs;
                         lastTopNote = newNote;
                         lastTopNoteTimeMs = currentTimeMs;
-                        pedalChordCommitTimeMs = -9999.0;
+                        isInitialArpeggioForPedalAllowed = false;
 
                         if (onUpdateChord)
                             onUpdateChord (currentState.notes);
@@ -907,7 +882,7 @@ private:
                         accumulatedNotes.erase (newNote);
                         lastTopNote = newNote;
                         lastTopNoteTimeMs = currentTimeMs;
-                        pedalChordCommitTimeMs = -9999.0;
+                        isInitialArpeggioForPedalAllowed = false;
                         isNewChordStrike = false;
                         return;
                     }
@@ -952,18 +927,14 @@ private:
         // ペダル保持中のコード変化防止:
         // ペダルが踏まれており、既にコードが確定している場合、
         // ペダル保持中に打鍵されたメロディ・経過音・倚音・反復打鍵等による新コード生成は無視する。
-        // （ただし、初回アルペジオ構築中または和音確定直後の arpeggioThresholdMs 以内の単音上声追加は許容）
-        const bool isPedalArpeggioExtension = isInitialArpeggioForPedalAllowed
-                                           || (numNewNotes == 1
-                                               && pedalChordCommitTimeMs > 0.0
-                                               && (lastNoteOnTimeMs - pedalChordCommitTimeMs) <= arpeggioThresholdMs);
-        if (isPedalDown && hasActiveCommittedChord && !(isSubsetGrowth && !isNewChordStrike && isPedalArpeggioExtension))
+        // （ただし、初回アルペジオ構築中の包含成長は許容）
+        if (isPedalDown && hasActiveCommittedChord && !(isSubsetGrowth && !isNewChordStrike && isInitialArpeggioForPedalAllowed))
         {
             // 最前面コード構成音は維持し、onNewChord（新リング送出）は行わない
             currentState.isDimmed = false;
             currentState.isChordCommitted = true;
             lastCommitTimeMs = currentTimeMs;
-            pedalChordCommitTimeMs = -9999.0;
+            isInitialArpeggioForPedalAllowed = false;
             if (!newNotes.empty())
             {
                 lastTopNote = newNotes.back();
@@ -984,6 +955,11 @@ private:
             lastTopNoteTimeMs = currentTimeMs;
         }
 
+        if (!isDifferentChord && isPedalDown && hasActiveCommittedChord)
+        {
+            isInitialArpeggioForPedalAllowed = false;
+        }
+
         if (isDifferentChord)
         {
             if (hasActiveCommittedChord && isSubsetGrowth && !isNewChordStrike)
@@ -996,7 +972,6 @@ private:
             {
                 // 新コードへの進行または新規和音打鍵：直前のコードを奥へ送り、新コードを最前面へプッシュ
                 hasActiveCommittedChord = true;
-                pedalChordCommitTimeMs = currentTimeMs;
                 if (onNewChord)
                     onNewChord (currentState.notes);
             }
