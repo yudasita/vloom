@@ -238,6 +238,9 @@ private:
      */
     juce::Colour applyGlowImpulse (juce::Colour base, float impulse) const noexcept;
 
+    /** シーン総光量に応じたカメラ明順応（自動露出遅延）のブルーム・ハレーションオーバーレイを描画する */
+    void drawAutoExposureOverlay (juce::Graphics& g);
+
     // 設定パネル（右上歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
     void drawSettingsGearButton (juce::Graphics& g);
     void drawSettingsModalOverlay (juce::Graphics& g);
@@ -303,6 +306,7 @@ private:
     juce::ToggleButton showGuidesToggle { "Background Guides" };
     juce::ToggleButton showNoteNamesToggle { "Note Name Labels" };
     juce::ToggleButton showGuideDotsToggle { "12 Guide Dots" };
+    juce::ToggleButton autoExposureToggle { "Auto Exposure" };
 
     juce::TextButton checkUpdatesButton { "Check for Updates" };
     juce::Label updateStatusLabel;
@@ -375,6 +379,10 @@ private:
     std::array<bool, 12> prevSoundingState {};
     float chordAttackImpulse { 0.0f };
     double lastTimerTimeMs { 0.0 };
+
+    // カメラ明順応（自動露出遅延）状態（60Hz timerCallback で更新、UIレイヤーより下のみに適用）
+    float adaptedExposure { 0.0f };
+    float exposureBloomLevel { 0.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VloomAudioProcessorEditor)
 };

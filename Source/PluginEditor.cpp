@@ -122,6 +122,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     configureToggle (showGuidesToggle, &VloomAudioProcessor::setShowGuides);
     configureToggle (showNoteNamesToggle, &VloomAudioProcessor::setShowNoteNames);
     configureToggle (showGuideDotsToggle, &VloomAudioProcessor::setShowGuideDots);
+    configureToggle (autoExposureToggle, &VloomAudioProcessor::setEnableAutoExposure);
 
     const auto& presets = VloomAudioProcessor::getDisplayPresets();
     for (size_t i = 0; i < presetButtons.size(); ++i)
@@ -239,6 +240,8 @@ void VloomAudioProcessorEditor::timerCallback()
     chordDetector.update (currentTimeMs);
 
     // 各ピッチクラスの発音開始エッジ（false -> true）を検出して打鍵インパルスを立てる（高速再打鍵対応）
+    int soundingCount = 0;
+    float noteImpulseSum = 0.0f;
     for (int i = 0; i < 12; ++i)
     {
         const auto idx = static_cast<size_t> (i);
@@ -246,6 +249,58 @@ void VloomAudioProcessorEditor::timerCallback()
         if (isSounding && ! prevSoundingState[idx])
             noteAttackImpulse[idx] = 1.0f;
         prevSoundingState[idx] = isSounding;
+
+        if (isSounding)
+        {
+            ++soundingCount;
+            noteImpulseSum += noteAttackImpulse[idx];
+        }
+    }
+
+    // カメラ明順応（自動露出遅延）モデルの更新（60Hz フレームレート非依存）
+    const float glowFactor = getBackgroundGlowFactor();
+    if (audioProcessor.getEnableAutoExposure() && glowFactor > 0.01f)
+    {
+        const auto& currentChordState = chordDetector.getCurrentChordState();
+        const float noteDensity = juce::jlimit (0.0f, 0.72f, static_cast<float> (soundingCount) / 6.0f * 0.72f);
+        const float chordDensity = currentChordState.isDimmed
+            ? 0.0f
+            : juce::jlimit (0.0f, 0.28f, static_cast<float> (currentChordState.notes.size()) / 5.0f * 0.28f);
+        const float impulseEnergy = 0.58f * chordAttackImpulse
+            + 0.11f * juce::jmin (noteImpulseSum, 4.0f);
+        const float ribbonDensity = audioProcessor.getShowIntervalSurfaces()
+            ? (juce::jmin (static_cast<float> (chordHistory.size()) * 0.035f, 0.20f)
+               + (currentChordState.notes.size() >= 3 && ! currentChordState.isDimmed ? 0.10f : 0.0f))
+            : 0.0f;
+
+        const float instantLuminance = juce::jlimit (0.0f, 1.65f,
+                                                     (noteDensity + chordDensity + impulseEnergy + ribbonDensity) * glowFactor);
+
+        // 明順応（暗→明）は約0.42秒で追従し、暗順応（明→暗）は約1.25秒で緩やかに戻る
+        const float adaptTauSec = (instantLuminance > adaptedExposure) ? 0.42f : 1.25f;
+        const float adaptAlpha = 1.0f - std::exp (-dtSec / adaptTauSec);
+        adaptedExposure += (instantLuminance - adaptedExposure) * adaptAlpha;
+
+        // 瞬間光量が順応状態を上回った分（露出オーバー量）をトーンマッピングしてソフトクランプ
+        const float rawOverExposure = std::max (0.0f, instantLuminance - adaptedExposure);
+        const float targetBloom = rawOverExposure / (rawOverExposure + 0.55f);
+
+        // 立ち上がりをわずかに滑らかにして光学的なレンズ／網膜の応答に近づける
+        const float bloomTauSec = (targetBloom > exposureBloomLevel) ? 0.055f : 0.16f;
+        const float bloomAlpha = 1.0f - std::exp (-dtSec / bloomTauSec);
+        exposureBloomLevel += (targetBloom - exposureBloomLevel) * bloomAlpha;
+        if (exposureBloomLevel < 0.002f)
+            exposureBloomLevel = 0.0f;
+    }
+    else
+    {
+        const float releaseAlpha = 1.0f - std::exp (-dtSec / 0.18f);
+        adaptedExposure *= (1.0f - releaseAlpha);
+        exposureBloomLevel *= (1.0f - releaseAlpha);
+        if (adaptedExposure < 0.002f)
+            adaptedExposure = 0.0f;
+        if (exposureBloomLevel < 0.002f)
+            exposureBloomLevel = 0.0f;
     }
 
     // コード履歴キューのアニメーション更新
@@ -286,6 +341,9 @@ void VloomAudioProcessorEditor::paint (juce::Graphics& g)
     drawPastChordLayers (g);
     drawVoiceLeadingConnections (g);
     drawForegroundChordLayer (g);
+
+    // カメラ明順応（自動露出遅延）エフェクト（UIボタン・ドロワーより下のレイヤーのみに適用）
+    drawAutoExposureOverlay (g);
 
     // 右上の設定アイコン（歯車ボタン）と右端サイドドロワーの描画
     drawSettingsGearButton (g);
@@ -1950,6 +2008,64 @@ namespace
     }
 }
 
+void VloomAudioProcessorEditor::drawAutoExposureOverlay (juce::Graphics& g)
+{
+    if (! audioProcessor.getEnableAutoExposure())
+        return;
+
+    const float glowFactor = getBackgroundGlowFactor();
+    const float strength = juce::jlimit (0.0f, 1.0f, exposureBloomLevel) * glowFactor;
+    if (strength <= 0.004f || circleRadius <= 4.0f)
+        return;
+
+    // 現在のアクセント色と最前面コードの発音色をOKLabで穏やかに白側へ寄せ、白飛びを抑えた光色を作る
+    HarmonicColour::OkLab tintLab = HarmonicColour::toOkLab (activeTheme.accent);
+    if (! cachedForegroundNotes.empty())
+    {
+        const auto rootLab = HarmonicColour::toOkLab (activeTheme.pointRoot);
+        tintLab.L = tintLab.L * 0.55f + rootLab.L * 0.45f;
+        tintLab.a = tintLab.a * 0.55f + rootLab.a * 0.45f;
+        tintLab.b = tintLab.b * 0.55f + rootLab.b * 0.45f;
+    }
+    tintLab.L = juce::jlimit (0.0f, 0.96f, tintLab.L + (0.94f - tintLab.L) * 0.62f);
+    tintLab.a *= 0.42f;
+    tintLab.b *= 0.42f;
+    const juce::Colour bloomTint = HarmonicColour::fromOkLab (tintLab, 1.0f);
+
+    // ソフトクランプ（Reinhard風）で最大不透明度を制限し、音名ラベルや線分の可読性を維持する
+    const float clamped = strength / (strength + 0.65f);
+
+    // 1. 中心から広がる広域光学ブルーム（Veiling Glare）
+    const float outerRadius = circleRadius * (1.55f + 0.35f * strength);
+    const float outerAlpha0 = juce::jlimit (0.0f, 0.22f, clamped * 0.26f);
+    const float outerAlpha1 = juce::jlimit (0.0f, 0.12f, clamped * 0.13f);
+    drawRadialGlow (g, circleCenter, outerRadius, bloomTint, outerAlpha0, outerAlpha1);
+
+    // 2. 最前面リング周辺のソフトハレーション（境界線のない放射グラデーションで光のにじみを表現）
+    const float haloOuterRadius = circleRadius * (1.36f + 0.12f * strength);
+    const float ringStop = juce::jlimit (0.1f, 0.9f, circleRadius / haloOuterRadius);
+    const float haloAlpha = juce::jlimit (0.0f, 0.18f, clamped * 0.22f);
+    juce::ColourGradient haloGrad (bloomTint.withAlpha (0.0f),
+                                   circleCenter.x, circleCenter.y,
+                                   bloomTint.withAlpha (0.0f),
+                                   circleCenter.x + haloOuterRadius, circleCenter.y,
+                                   true);
+    haloGrad.addColour (ringStop * 0.60, bloomTint.withAlpha (0.0f));
+    haloGrad.addColour (ringStop, bloomTint.withAlpha (haloAlpha));
+    haloGrad.addColour (juce::jmin (0.98, static_cast<double> (ringStop) + (1.0 - ringStop) * 0.45),
+                        bloomTint.withAlpha (haloAlpha * 0.35f));
+    g.setGradientFill (haloGrad);
+    g.fillEllipse (circleCenter.x - haloOuterRadius,
+                   circleCenter.y - haloOuterRadius,
+                   haloOuterRadius * 2.0f,
+                   haloOuterRadius * 2.0f);
+
+    // 3. 画面全体へのごく淡いハイライトベール（露出オーバー感のみ付加し、文字を潰さない）
+    const float veilAlpha = juce::jlimit (0.0f, 0.055f, clamped * 0.068f);
+    g.setColour (bloomTint.withAlpha (veilAlpha));
+    g.fillRect (getLocalBounds());
+}
+
 void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 {
     const auto& chordState = chordDetector.getCurrentChordState();
@@ -2313,6 +2429,7 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleToggle (showGuidesToggle);
     styleToggle (showNoteNamesToggle);
     styleToggle (showGuideDotsToggle);
+    styleToggle (autoExposureToggle);
 
     auto styleComboBox = [&] (juce::ComboBox& box)
     {
@@ -2384,6 +2501,7 @@ void VloomAudioProcessorEditor::syncSettingsFromProcessor()
     showGuidesToggle.setToggleState (audioProcessor.getShowGuides(), juce::dontSendNotification);
     showNoteNamesToggle.setToggleState (audioProcessor.getShowNoteNames(), juce::dontSendNotification);
     showGuideDotsToggle.setToggleState (audioProcessor.getShowGuideDots(), juce::dontSendNotification);
+    autoExposureToggle.setToggleState (audioProcessor.getEnableAutoExposure(), juce::dontSendNotification);
 
     updatePresetSelectionUI();
     lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
@@ -2476,7 +2594,7 @@ namespace
 int VloomAudioProcessorEditor::SettingsContentComponent::getUpdatesSectionTop() const noexcept
 {
     return expanded
-        ? (kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsUpdatesSectionGap)
+        ? (kSettingsToggleTop + kSettingsToggleStep * 6 + kSettingsToggleH + kSettingsUpdatesSectionGap)
         : (kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsUpdatesSectionGap);
 }
 
@@ -2787,6 +2905,7 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
         showGuidesToggle.setVisible (showDetails);
         showNoteNamesToggle.setVisible (showDetails);
         showGuideDotsToggle.setVisible (showDetails);
+        autoExposureToggle.setVisible (showDetails);
 
         const bool showOpenReleaseBtn = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
         openReleaseButton.setVisible (showOpenReleaseBtn);
@@ -2833,6 +2952,7 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
                 showGuidesToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 3, contentW, kSettingsToggleH);
                 showNoteNamesToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 4, contentW, kSettingsToggleH);
                 showGuideDotsToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 5, contentW, kSettingsToggleH);
+                autoExposureToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 6, contentW, kSettingsToggleH);
             }
 
             checkUpdatesButton.setBounds (contentX, updatesBtnY, contentW, kSettingsUpdatesBtnH);

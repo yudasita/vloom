@@ -93,11 +93,11 @@ public:
     static constexpr bool defaultShowGuides = true;
     static constexpr bool defaultShowNoteNames = true;
     static constexpr bool defaultShowGuideDots = true;
+    static constexpr bool defaultEnableAutoExposure = true;
 
     static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
 
     // 表示プリセット定義（カラーテーマおよびタイミング系スライダーはプリセットから独立管理）
-    // 将来的に自動露出 (#98) 等をこの構造体と applyPreset() に追加する
     struct DisplayPreset
     {
         const char* id;
@@ -110,6 +110,7 @@ public:
         bool showGuides;
         bool showNoteNames;
         bool showGuideDots;
+        bool enableAutoExposure;
     };
 
     static constexpr const char* defaultPresetId = "standard";
@@ -151,6 +152,9 @@ public:
 
     bool getShowGuideDots() const noexcept;
     void setShowGuideDots (bool show);
+
+    bool getEnableAutoExposure() const noexcept;
+    void setEnableAutoExposure (bool enable);
 
     int getThemeId() const noexcept;
     void setThemeId (int id);
