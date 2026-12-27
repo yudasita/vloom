@@ -266,6 +266,82 @@ void VloomAudioProcessor::setArpeggioThresholdMs (double ms)
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
+const std::array<VloomAudioProcessor::DisplayPreset, 4>& VloomAudioProcessor::getDisplayPresets() noexcept
+{
+    // 将来的にテーマ (#33)・レイアウト (#72)・自動露出 (#98) 等のフィールドを追加可能
+    static const std::array<DisplayPreset, 4> presets {{
+        { "standard", "Standard", defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames, defaultShowGuideDots },
+        { "silk",     "Silk",     true,  true,  false, false, true,  false },
+        { "analysis", "Analysis", false, true,  true,  true,  true,  true  },
+        { "minimal",  "Minimal",  false, false, false, true,  true,  false }
+    }};
+    return presets;
+}
+
+const VloomAudioProcessor::DisplayPreset* VloomAudioProcessor::findPresetById (const juce::String& presetId) noexcept
+{
+    for (const auto& preset : getDisplayPresets())
+    {
+        if (presetId == preset.id)
+            return &preset;
+    }
+    return nullptr;
+}
+
+juce::String VloomAudioProcessor::detectMatchingPresetId() const
+{
+    const bool surfaces     = getShowIntervalSurfaces();
+    const bool voiceLeading = getShowVoiceLeading();
+    const bool pastChords   = getShowPastChords();
+    const bool guides       = getShowGuides();
+    const bool noteNames    = getShowNoteNames();
+    const bool guideDots    = getShowGuideDots();
+
+    for (const auto& preset : getDisplayPresets())
+    {
+        if (preset.showIntervalSurfaces == surfaces
+            && preset.showVoiceLeading == voiceLeading
+            && preset.showPastChords == pastChords
+            && preset.showGuides == guides
+            && preset.showNoteNames == noteNames
+            && preset.showGuideDots == guideDots)
+        {
+            return juce::String (preset.id);
+        }
+    }
+
+    return juce::String (customPresetId);
+}
+
+juce::String VloomAudioProcessor::getPresetId() const
+{
+    if (settingsState.hasProperty ("presetId"))
+    {
+        const juce::String stored = settingsState.getProperty ("presetId").toString();
+        if (stored == customPresetId || findPresetById (stored) != nullptr)
+            return stored;
+    }
+
+    return detectMatchingPresetId();
+}
+
+void VloomAudioProcessor::applyPreset (const juce::String& presetId)
+{
+    const auto* preset = findPresetById (presetId);
+    if (preset == nullptr)
+        return;
+
+    // 将来的にテーマ (#33)・レイアウト (#72)・自動露出 (#98) 等もここで一括適用する
+    settingsState.setProperty ("showIntervalSurfaces", preset->showIntervalSurfaces, nullptr);
+    settingsState.setProperty ("showVoiceLeading", preset->showVoiceLeading, nullptr);
+    settingsState.setProperty ("showPastChords", preset->showPastChords, nullptr);
+    settingsState.setProperty ("showGuides", preset->showGuides, nullptr);
+    settingsState.setProperty ("showNoteNames", preset->showNoteNames, nullptr);
+    settingsState.setProperty ("showGuideDots", preset->showGuideDots, nullptr);
+    settingsState.setProperty ("presetId", juce::String (preset->id), nullptr);
+    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+}
+
 bool VloomAudioProcessor::getShowIntervalSurfaces() const noexcept
 {
     return static_cast<bool> (settingsState.getProperty ("showIntervalSurfaces", defaultShowIntervalSurfaces));
@@ -274,6 +350,7 @@ bool VloomAudioProcessor::getShowIntervalSurfaces() const noexcept
 void VloomAudioProcessor::setShowIntervalSurfaces (bool show)
 {
     settingsState.setProperty ("showIntervalSurfaces", show, nullptr);
+    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -285,6 +362,7 @@ bool VloomAudioProcessor::getShowVoiceLeading() const noexcept
 void VloomAudioProcessor::setShowVoiceLeading (bool show)
 {
     settingsState.setProperty ("showVoiceLeading", show, nullptr);
+    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -296,6 +374,7 @@ bool VloomAudioProcessor::getShowPastChords() const noexcept
 void VloomAudioProcessor::setShowPastChords (bool show)
 {
     settingsState.setProperty ("showPastChords", show, nullptr);
+    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -307,6 +386,7 @@ bool VloomAudioProcessor::getShowGuides() const noexcept
 void VloomAudioProcessor::setShowGuides (bool show)
 {
     settingsState.setProperty ("showGuides", show, nullptr);
+    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -318,6 +398,7 @@ bool VloomAudioProcessor::getShowNoteNames() const noexcept
 void VloomAudioProcessor::setShowNoteNames (bool show)
 {
     settingsState.setProperty ("showNoteNames", show, nullptr);
+    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -329,6 +410,7 @@ bool VloomAudioProcessor::getShowGuideDots() const noexcept
 void VloomAudioProcessor::setShowGuideDots (bool show)
 {
     settingsState.setProperty ("showGuideDots", show, nullptr);
+    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -343,6 +425,7 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("showGuides", defaultShowGuides, nullptr);
     settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
     settingsState.setProperty ("showGuideDots", defaultShowGuideDots, nullptr);
+    settingsState.setProperty ("presetId", juce::String (defaultPresetId), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -373,6 +456,16 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowGuides (static_cast<bool> (restored.getProperty ("showGuides", defaultShowGuides)));
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
                 setShowGuideDots (static_cast<bool> (restored.getProperty ("showGuideDots", defaultShowGuideDots)));
+
+                // presetId が有効で現在のレイヤー構成と整合する場合のみ復元し、旧セッション等で未保存・不整合なら自動判定する
+                const juce::String matchedPresetId = detectMatchingPresetId();
+                const juce::String restoredPresetId = restored.hasProperty ("presetId")
+                    ? restored.getProperty ("presetId").toString()
+                    : juce::String();
+                if (restoredPresetId == customPresetId || restoredPresetId == matchedPresetId)
+                    settingsState.setProperty ("presetId", restoredPresetId, nullptr);
+                else
+                    settingsState.setProperty ("presetId", matchedPresetId, nullptr);
             }
         }
     }

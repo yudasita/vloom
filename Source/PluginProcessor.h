@@ -92,6 +92,30 @@ public:
     static constexpr bool defaultShowNoteNames = true;
     static constexpr bool defaultShowGuideDots = true;
 
+    // 表示プリセット定義（タイミング系スライダーはプリセットから独立管理）
+    // 将来的にテーマ (#33)・レイアウト (#72)・自動露出 (#98) 等をこの構造体と applyPreset() に追加する
+    struct DisplayPreset
+    {
+        const char* id;
+        const char* displayName;
+        bool showIntervalSurfaces;
+        bool showVoiceLeading;
+        bool showPastChords;
+        bool showGuides;
+        bool showNoteNames;
+        bool showGuideDots;
+    };
+
+    static constexpr const char* defaultPresetId = "standard";
+    static constexpr const char* customPresetId  = "custom";
+
+    static const std::array<DisplayPreset, 4>& getDisplayPresets() noexcept;
+    static const DisplayPreset* findPresetById (const juce::String& presetId) noexcept;
+
+    juce::String getPresetId() const;
+    juce::String detectMatchingPresetId() const;
+    void applyPreset (const juce::String& presetId);
+
     int getMaxHistorySize() const noexcept;
     void setMaxHistorySize (int size);
 
