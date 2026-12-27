@@ -342,6 +342,19 @@ void VloomAudioProcessor::applyPreset (const juce::String& presetId)
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
+int VloomAudioProcessor::getLayoutMode() const noexcept
+{
+    const int val = static_cast<int> (settingsState.getProperty ("layoutMode", defaultLayoutMode));
+    return juce::jlimit (0, 1, val);
+}
+
+void VloomAudioProcessor::setLayoutMode (int mode)
+{
+    const int clamped = juce::jlimit (0, 1, mode);
+    settingsState.setProperty ("layoutMode", clamped, nullptr);
+    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+}
+
 bool VloomAudioProcessor::getShowIntervalSurfaces() const noexcept
 {
     return static_cast<bool> (settingsState.getProperty ("showIntervalSurfaces", defaultShowIntervalSurfaces));
@@ -419,6 +432,7 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("maxHistorySize", defaultMaxHistorySize, nullptr);
     settingsState.setProperty ("quantizeWindowMs", defaultQuantizeWindowMs, nullptr);
     settingsState.setProperty ("arpeggioThresholdMs", defaultArpeggioThresholdMs, nullptr);
+    settingsState.setProperty ("layoutMode", defaultLayoutMode, nullptr);
     settingsState.setProperty ("showIntervalSurfaces", defaultShowIntervalSurfaces, nullptr);
     settingsState.setProperty ("showVoiceLeading", defaultShowVoiceLeading, nullptr);
     settingsState.setProperty ("showPastChords", defaultShowPastChords, nullptr);
@@ -450,6 +464,7 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setMaxHistorySize (static_cast<int> (restored.getProperty ("maxHistorySize", defaultMaxHistorySize)));
                 setQuantizeWindowMs (static_cast<double> (restored.getProperty ("quantizeWindowMs", defaultQuantizeWindowMs)));
                 setArpeggioThresholdMs (static_cast<double> (restored.getProperty ("arpeggioThresholdMs", defaultArpeggioThresholdMs)));
+                setLayoutMode (static_cast<int> (restored.getProperty ("layoutMode", defaultLayoutMode)));
                 setShowIntervalSurfaces (static_cast<bool> (restored.getProperty ("showIntervalSurfaces", defaultShowIntervalSurfaces)));
                 setShowVoiceLeading (static_cast<bool> (restored.getProperty ("showVoiceLeading", defaultShowVoiceLeading)));
                 setShowPastChords (static_cast<bool> (restored.getProperty ("showPastChords", defaultShowPastChords)));

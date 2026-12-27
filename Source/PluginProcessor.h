@@ -84,6 +84,7 @@ public:
     static constexpr int defaultMaxHistorySize = 8;
     static constexpr double defaultQuantizeWindowMs = 60.0;
     static constexpr double defaultArpeggioThresholdMs = 450.0;
+    static constexpr int defaultLayoutMode = 0; // 0 = 五度圏 (CircleOfFifths), 1 = 半音環 (Chromatic)
 
     static constexpr bool defaultShowIntervalSurfaces = true;
     static constexpr bool defaultShowVoiceLeading = true;
@@ -124,6 +125,9 @@ public:
 
     double getArpeggioThresholdMs() const noexcept;
     void setArpeggioThresholdMs (double ms);
+
+    int getLayoutMode() const noexcept;
+    void setLayoutMode (int mode);
 
     bool getShowIntervalSurfaces() const noexcept;
     void setShowIntervalSurfaces (bool show);
