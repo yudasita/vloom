@@ -155,8 +155,6 @@ public:
     int getThemeId() const noexcept;
     void setThemeId (int id);
 
-    void resetSettingsToDefaults();
-
     juce::ValueTree& getSettingsState() noexcept { return settingsState; }
     const juce::ValueTree& getSettingsState() const noexcept { return settingsState; }
     uint32_t getSettingsRevision() const noexcept { return settingsRevision.load (std::memory_order_relaxed); }

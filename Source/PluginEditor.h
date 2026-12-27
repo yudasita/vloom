@@ -246,6 +246,7 @@ private:
     void refreshUpdateCheckerState();
     void updateUpdateStatusAppearance();
     void updatePresetSelectionUI();
+    void updateResetButtonVisibilities();
     void setSettingsModalOpen (bool shouldOpen);
 
     bool isSettingsModalOpen { false };
@@ -311,7 +312,32 @@ private:
     SettingsContentComponent settingsContent;
     juce::Viewport settingsViewport;
 
-    juce::TextButton resetSettingsButton { "Reset to Defaults" };
+    class ResetIconButton : public juce::Button
+    {
+    public:
+        explicit ResetIconButton (const juce::String& name);
+        void setPalette (const Theme::Palette& newPalette);
+
+    protected:
+        void paintButton (juce::Graphics& g,
+                          bool shouldDrawButtonAsHighlighted,
+                          bool shouldDrawButtonAsDown) override;
+
+    private:
+        Theme::Palette palette { Theme::getTheme (Theme::ThemeId::DarkSlate) };
+    };
+
+    ResetIconButton resetThemeButton { "Reset Theme" };
+    ResetIconButton resetQuantizeWindowButton { "Reset Quantize Window" };
+    ResetIconButton resetArpeggioThresholdButton { "Reset Arpeggio Window" };
+    ResetIconButton resetLayoutModeButton { "Reset Layout Mode" };
+    ResetIconButton resetHistorySizeButton { "Reset History Generations" };
+    ResetIconButton resetShowIntervalSurfacesButton { "Reset Interval Ribbons" };
+    ResetIconButton resetShowVoiceLeadingButton { "Reset Voice Leading Lines" };
+    ResetIconButton resetShowPastChordsButton { "Reset Past Chord Tunnel" };
+    ResetIconButton resetShowGuidesButton { "Reset Background Guides" };
+    ResetIconButton resetShowNoteNamesButton { "Reset Note Name Labels" };
+    ResetIconButton resetShowGuideDotsButton { "Reset 12 Guide Dots" };
 
     juce::Rectangle<float> drawingArea;
     juce::Point<float> circleCenter;
