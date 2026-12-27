@@ -9,6 +9,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "Theme.h"
 #include <array>
 #include <atomic>
 
@@ -92,6 +93,8 @@ public:
     static constexpr bool defaultShowNoteNames = true;
     static constexpr bool defaultShowGuideDots = true;
 
+    static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
+
     int getMaxHistorySize() const noexcept;
     void setMaxHistorySize (int size);
 
@@ -118,6 +121,9 @@ public:
 
     bool getShowGuideDots() const noexcept;
     void setShowGuideDots (bool show);
+
+    int getThemeId() const noexcept;
+    void setThemeId (int id);
 
     void resetSettingsToDefaults();
 

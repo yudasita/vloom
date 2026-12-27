@@ -29,6 +29,18 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         chordHistory.updateLatestChord (ChordEvent::fromMidiNotes (notes));
     });
 
+    // カラーテーマ選択（JUCE ComboBox の ID は 1 始まりのため +1 して管理）
+    for (int i = 0; i < Theme::themeCount; ++i)
+        themeComboBox.addItem (Theme::getThemeName (static_cast<Theme::ThemeId> (i)), i + 1);
+    themeComboBox.onChange = [this]()
+    {
+        const int selectedIdx = Theme::clampThemeId (themeComboBox.getSelectedId() - 1);
+        audioProcessor.setThemeId (selectedIdx);
+        applyTheme (static_cast<Theme::ThemeId> (selectedIdx));
+        lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
+    };
+    settingsContent.addAndMakeVisible (themeComboBox);
+
     auto configureSlider = [this] (juce::Slider& slider,
                                    double minVal,
                                    double maxVal,
@@ -39,12 +51,6 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         slider.setRange (minVal, maxVal, stepVal);
         slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 60, 22);
         slider.setTextValueSuffix (suffix);
-        slider.setColour (juce::Slider::backgroundColourId, juce::Colour (0xff232a3b));
-        slider.setColour (juce::Slider::trackColourId, juce::Colour (0xff38bdf8));
-        slider.setColour (juce::Slider::thumbColourId, juce::Colour (0xfff1f5f9));
-        slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffe2e8f0));
-        slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colour (0xff141824));
-        slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colour (0xff2e374d));
         settingsContent.addAndMakeVisible (slider);
     };
 
@@ -77,9 +83,6 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
 
     auto configureToggle = [this] (juce::ToggleButton& toggle, auto setter)
     {
-        toggle.setColour (juce::ToggleButton::textColourId, juce::Colour (0xffcbd5e1));
-        toggle.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff38bdf8));
-        toggle.setColour (juce::ToggleButton::tickDisabledColourId, juce::Colour (0xff475569));
         toggle.onClick = [this, &toggle, setter]()
         {
             (audioProcessor.*setter) (toggle.getToggleState());
@@ -105,14 +108,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     settingsViewport.setViewedComponent (&settingsContent, false);
     settingsViewport.setScrollBarsShown (true, false);
     settingsViewport.setScrollBarThickness (5);
-    settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff475569));
-    settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
-    settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::backgroundColourId, juce::Colours::transparentBlack);
     addChildComponent (settingsViewport);
-
-    resetSettingsButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff242c3d));
-    resetSettingsButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff334155));
-    resetSettingsButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffcbd5e1));
     resetSettingsButton.onClick = [this]()
     {
         audioProcessor.resetSettingsToDefaults();
@@ -172,7 +168,7 @@ void VloomAudioProcessorEditor::timerCallback()
 
 void VloomAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (backgroundColour); // 背景（スレートチャコール）
+    g.fillAll (activeTheme.background);
 
     // =========================================================================
     // ペインターズアルゴリズム（Zソート: 奥から手前へ順次描画）
@@ -205,7 +201,7 @@ void VloomAudioProcessorEditor::drawBackgroundGuides (juce::Graphics& g)
         return;
 
     // 中心クロスヘア（消失点目盛）＆ガイドドット
-    g.setColour (guideGridColour);
+    g.setColour (activeTheme.guideGrid);
     const float crossLength = circleRadius * 0.06f;
     g.drawLine (circleCenter.x - crossLength, circleCenter.y, circleCenter.x + crossLength, circleCenter.y, circleThickness * 0.8f);
     g.drawLine (circleCenter.x, circleCenter.y - crossLength, circleCenter.x, circleCenter.y + crossLength, circleThickness * 0.8f);
@@ -1226,21 +1222,21 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     float thicknessMultiplier = 1.0f;
     float alphaBoost = 1.0f;
     float aerialResistance = 0.0f;
-    juce::Colour rawStartColour = pointColour;
-    juce::Colour rawEndColour   = pointColour;
+    juce::Colour rawStartColour = activeTheme.pointNormal;
+    juce::Colour rawEndColour   = activeTheme.pointNormal;
 
-    // 他の遷移と同じ色体系（同音保持ならシアン系、移動なら五度圏距離に応じた調和カラー）を算出
+    // 他の遷移と同じ色体系（同音保持ならピボット系、移動なら五度圏距離に応じた調和カラー）を算出
     auto resolveMovementColours = [&] (juce::Colour& outStart, juce::Colour& outEnd)
     {
         if (conn.circleDistance == 0)
         {
-            outStart = juce::Colour (0xff7dd3fc);
-            outEnd   = juce::Colour (0xff38bdf8);
+            outStart = activeTheme.pivotStart;
+            outEnd   = activeTheme.pivotEnd;
         }
         else
         {
             const int dist = juce::jlimit (1, 6, conn.circleDistance);
-            outStart = pitchLine_colours[static_cast<size_t> (dist)];
+            outStart = activeTheme.intervalColours[static_cast<size_t> (dist)];
             outEnd   = HarmonicColour::interpolateLab (outStart, juce::Colours::white, 0.16f);
         }
     };
@@ -1263,8 +1259,8 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
             thicknessMultiplier = isLatestTransition ? 0.92f : 0.72f;
             alphaBoost = 0.90f;
             aerialResistance = 0.10f;
-            rawStartColour = juce::Colour (0xff7dd3fc);
-            rawEndColour   = juce::Colour (0xff38bdf8);
+            rawStartColour = activeTheme.pivotStart;
+            rawEndColour   = activeTheme.pivotEnd;
             break;
         }
         case VoiceLeadingConnection::Type::TritoneResolution:
@@ -1274,8 +1270,8 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
             thicknessMultiplier = isLatestTransition ? 1.35f : 1.15f;
             alphaBoost = 1.20f;
             aerialResistance = 0.62f;
-            rawStartColour = pitchLine_colours[6]; // クリムゾンローズ（緊張）
-            rawEndColour   = HarmonicColour::interpolate (pitchLine_colours[1], pitchLine_colours[4], 0.45f); // シアン〜ミント（解決）
+            rawStartColour = activeTheme.intervalColours[6]; // トライトーン（緊張）
+            rawEndColour   = HarmonicColour::interpolate (activeTheme.intervalColours[1], activeTheme.intervalColours[4], 0.45f); // 協和〜長3度（解決）
             break;
         }
         case VoiceLeadingConnection::Type::Stepwise:
@@ -1294,8 +1290,8 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
             alphaBoost = 0.80f;
             aerialResistance = 0.0f;
             const int dist = juce::jlimit (1, 6, conn.circleDistance > 0 ? conn.circleDistance : 2);
-            rawStartColour = pitchLine_colours[static_cast<size_t> (dist)];
-            rawEndColour   = HarmonicColour::interpolateLab (pointColour, rawStartColour, 0.4f);
+            rawStartColour = activeTheme.intervalColours[static_cast<size_t> (dist)];
+            rawEndColour   = HarmonicColour::interpolateLab (activeTheme.pointNormal, rawStartColour, 0.4f);
             break;
         }
     }
@@ -1451,7 +1447,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 
         if (isSounding)
         {
-            const juce::Colour glowBase = isBass ? pointColour_root : juce::Colour (0xff38bdf8);
+            const juce::Colour glowBase = isBass ? activeTheme.pointRoot : activeTheme.accent;
 
             // リング上の頂点ポイントに発音中の光彩オーラを付与（音名ラベル非表示時でも維持）
             const auto ringPt = projection.projectCircleIndex (i, 0.0f, 1.0f);
@@ -1477,7 +1473,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
         if (isSounding)
         {
             // 現在押鍵中（またはペダル保持中）のアクティブ音：外周ネオングロー＋太字ハイライト
-            const juce::Colour glowBase = isBass ? pointColour_root : juce::Colour (0xff38bdf8);
+            const juce::Colour glowBase = isBass ? activeTheme.pointRoot : activeTheme.accent;
 
             const float glowRadius = labelCircle_size * 0.62f;
             juce::ColourGradient labelGlow (
@@ -1496,7 +1492,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
         {
             // 離鍵後の確定構成音はクリーンな通常ハイライト（発光なし）、非構成音は控えめなグレー
             g.setFont (regularFont);
-            const juce::Colour textColour = isInChord ? pointColour.withAlpha (0.88f) : inactiveNoteColour;
+            const juce::Colour textColour = isInChord ? activeTheme.pointNormal.withAlpha (0.88f) : activeTheme.inactiveNote;
             g.setColour (textColour);
             g.drawText (circleNoteNames[i], labelBounds, juce::Justification::centred);
         }
@@ -1522,7 +1518,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
         if (!isForeground && dofBlur > 0.05f)
         {
             const juce::Colour ringBlurCol = applyAerialPerspective (
-                circleColour.brighter (0.08f), z, ringAlpha * 0.38f * dofBlur, 0.15f);
+                activeTheme.circle.brighter (0.08f), z, ringAlpha * 0.38f * dofBlur, 0.15f);
             g.setColour (ringBlurCol);
             g.drawEllipse (circleCenter.x - projectedRadius,
                            circleCenter.y - projectedRadius,
@@ -1533,8 +1529,8 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
 
         const float ringCoreAlpha = isForeground ? 1.0f : ringAlpha * (1.0f - dofBlur * 0.48f);
         const juce::Colour ringCol = isForeground
-            ? circleColour
-            : applyAerialPerspective (circleColour.brighter (0.08f), z, ringCoreAlpha, 0.15f);
+            ? activeTheme.circle
+            : applyAerialPerspective (activeTheme.circle.brighter (0.08f), z, ringCoreAlpha, 0.15f);
         g.setColour (ringCol);
         g.drawEllipse (circleCenter.x - projectedRadius,
                        circleCenter.y - projectedRadius,
@@ -1553,7 +1549,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
             if (!chord.hasCircleIndex (i))
             {
                 const auto p = projection.projectCircleIndex (i, 0.0f, 1.0f);
-                g.setColour (inactiveDotColour);
+                g.setColour (activeTheme.inactiveDot);
                 g.fillEllipse (p.x - guideDotRadius, p.y - guideDotRadius, guideDotDiameter, guideDotDiameter);
             }
         }
@@ -1644,7 +1640,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
         }
 
         const bool isRoot = (idxA == chord.bassCircleIndex);
-        const juce::Colour rawPtColour = isRoot ? pointColour_root : pointColour;
+        const juce::Colour rawPtColour = isRoot ? activeTheme.pointRoot : activeTheme.pointNormal;
         const float ptResistance = isRoot ? 0.35f : 0.0f;
 
         if (!isForeground && dofBlur > 0.05f)
@@ -1701,15 +1697,77 @@ void VloomAudioProcessorEditor::resized()
     updateSettingsModalLayout();
 }
 
+void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
+{
+    activeTheme = Theme::getTheme (id);
+    settingsContent.setPalette (activeTheme);
+
+    // テーマ基本色からコントロール用の中間色を導出（Dark Slate で既存配色と同等を維持）
+    const juce::Colour controlBg   = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.55f);
+    const juce::Colour controlText = activeTheme.textPrimary.interpolatedWith (activeTheme.textSecondary, 0.30f);
+    const juce::Colour textBoxBg   = activeTheme.background;
+    const juce::Colour textBoxLine = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.20f);
+    const juce::Colour buttonBg    = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.50f);
+
+    auto styleSlider = [&] (juce::Slider& slider)
+    {
+        slider.setColour (juce::Slider::backgroundColourId, controlBg);
+        slider.setColour (juce::Slider::trackColourId, activeTheme.accent);
+        slider.setColour (juce::Slider::thumbColourId, activeTheme.textPrimary);
+        slider.setColour (juce::Slider::textBoxTextColourId, controlText);
+        slider.setColour (juce::Slider::textBoxBackgroundColourId, textBoxBg);
+        slider.setColour (juce::Slider::textBoxOutlineColourId, textBoxLine);
+    };
+
+    styleSlider (historySizeSlider);
+    styleSlider (quantizeWindowSlider);
+    styleSlider (arpeggioThresholdSlider);
+
+    auto styleToggle = [&] (juce::ToggleButton& toggle)
+    {
+        toggle.setColour (juce::ToggleButton::textColourId, controlText);
+        toggle.setColour (juce::ToggleButton::tickColourId, activeTheme.accent);
+        toggle.setColour (juce::ToggleButton::tickDisabledColourId, activeTheme.inactiveNote);
+    };
+
+    styleToggle (showIntervalSurfacesToggle);
+    styleToggle (showVoiceLeadingToggle);
+    styleToggle (showPastChordsToggle);
+    styleToggle (showGuidesToggle);
+    styleToggle (showNoteNamesToggle);
+    styleToggle (showGuideDotsToggle);
+
+    themeComboBox.setColour (juce::ComboBox::backgroundColourId, textBoxBg);
+    themeComboBox.setColour (juce::ComboBox::textColourId, activeTheme.textPrimary);
+    themeComboBox.setColour (juce::ComboBox::outlineColourId, textBoxLine);
+    themeComboBox.setColour (juce::ComboBox::arrowColourId, activeTheme.textSecondary);
+    themeComboBox.setColour (juce::ComboBox::focusedOutlineColourId, activeTheme.accent);
+    themeComboBox.setColour (juce::ComboBox::buttonColourId, controlBg);
+
+    settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, activeTheme.inactiveNote);
+    settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
+    settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::backgroundColourId, juce::Colours::transparentBlack);
+
+    resetSettingsButton.setColour (juce::TextButton::buttonColourId, buttonBg);
+    resetSettingsButton.setColour (juce::TextButton::buttonOnColourId, activeTheme.drawerBorder);
+    resetSettingsButton.setColour (juce::TextButton::textColourOffId, controlText);
+
+    repaint();
+}
+
 void VloomAudioProcessorEditor::syncSettingsFromProcessor()
 {
     const int historySize = audioProcessor.getMaxHistorySize();
     const double quantizeMs = audioProcessor.getQuantizeWindowMs();
     const double arpeggioMs = audioProcessor.getArpeggioThresholdMs();
+    const int themeId = audioProcessor.getThemeId();
 
     chordHistory.setMaxHistorySize (static_cast<size_t> (historySize));
     chordDetector.setQuantizeWindowMs (quantizeMs);
     chordDetector.setArpeggioThresholdMs (arpeggioMs);
+
+    themeComboBox.setSelectedId (themeId + 1, juce::dontSendNotification);
+    applyTheme (static_cast<Theme::ThemeId> (themeId));
 
     historySizeSlider.setValue (static_cast<double> (historySize), juce::dontSendNotification);
     quantizeWindowSlider.setValue (quantizeMs, juce::dontSendNotification);
@@ -1731,7 +1789,9 @@ namespace
     constexpr int kSettingsLeftPad                = 14;
     constexpr int kSettingsRightPad               = 8; // kSettingsScrollBarGutter(6) + 8 = 14 でヘッダー/フッターと左右対称
     constexpr int kSettingsContentTopPad          = 6;
+    constexpr int kSettingsThemeRowStep           = 44;
     constexpr int kSettingsSliderRowStep          = 44;
+    constexpr int kSettingsSlidersTop             = kSettingsContentTopPad + kSettingsThemeRowStep; // 50
     constexpr int kSettingsLayersSectionGap       = 10;
     constexpr int kSettingsLayersHeaderH          = 24;
     constexpr int kSettingsLayersToggleGap        = 4;
@@ -1739,11 +1799,11 @@ namespace
     constexpr int kSettingsToggleStep             = 23;
     constexpr int kSettingsContentBottomPad       = 8;
 
-    constexpr int kSettingsLayersSectionTop       = kSettingsContentTopPad + kSettingsSliderRowStep * 3 + kSettingsLayersSectionGap; // 148
-    constexpr int kSettingsLayersHeaderTop        = kSettingsLayersSectionTop + 2; // 150
-    constexpr int kSettingsToggleTop              = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsLayersToggleGap; // 178
-    constexpr int kSettingsCollapsedContentHeight = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsContentBottomPad; // 182
-    constexpr int kSettingsExpandedContentHeight  = kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsContentBottomPad; // 321
+    constexpr int kSettingsLayersSectionTop       = kSettingsSlidersTop + kSettingsSliderRowStep * 3 + kSettingsLayersSectionGap; // 192
+    constexpr int kSettingsLayersHeaderTop        = kSettingsLayersSectionTop + 2; // 194
+    constexpr int kSettingsToggleTop              = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsLayersToggleGap; // 222
+    constexpr int kSettingsCollapsedContentHeight = kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsContentBottomPad; // 226
+    constexpr int kSettingsExpandedContentHeight  = kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsContentBottomPad; // 365
 }
 
 juce::Rectangle<float> VloomAudioProcessorEditor::SettingsContentComponent::getLayersHeaderBounds() const noexcept
@@ -1764,6 +1824,12 @@ void VloomAudioProcessorEditor::SettingsContentComponent::setExpanded (bool shou
     repaint();
 }
 
+void VloomAudioProcessorEditor::SettingsContentComponent::setPalette (const Theme::Palette& newPalette)
+{
+    palette = newPalette;
+    repaint();
+}
+
 void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics& g)
 {
     const float contentX = static_cast<float> (kSettingsLeftPad);
@@ -1771,26 +1837,34 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
     if (contentW <= 0.0f)
         return;
 
-    const float baseTop = static_cast<float> (kSettingsContentTopPad);
-    const float rowStep = static_cast<float> (kSettingsSliderRowStep);
+    const float themeTop   = static_cast<float> (kSettingsContentTopPad);
+    const float slidersTop = static_cast<float> (kSettingsSlidersTop);
+    const float rowStep    = static_cast<float> (kSettingsSliderRowStep);
+
+    const juce::Colour labelColour   = palette.textPrimary.interpolatedWith (palette.textSecondary, 0.30f);
+    const juce::Colour dividerColour = palette.drawerBorder.interpolatedWith (palette.drawerBackground, 0.30f);
 
     g.setFont (juce::FontOptions (11.0f));
-    g.setColour (juce::Colour (0xffcbd5e1));
+    g.setColour (labelColour);
+    g.drawText ("Theme",
+                juce::Rectangle<float> (contentX, themeTop, contentW, 16.0f),
+                juce::Justification::centredLeft, false);
+
     g.drawText ("History Generations",
-                juce::Rectangle<float> (contentX, baseTop, contentW, 16.0f),
+                juce::Rectangle<float> (contentX, slidersTop, contentW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     g.drawText ("Quantize Window",
-                juce::Rectangle<float> (contentX, baseTop + rowStep, contentW, 16.0f),
+                juce::Rectangle<float> (contentX, slidersTop + rowStep, contentW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     g.drawText ("Arpeggio Window",
-                juce::Rectangle<float> (contentX, baseTop + rowStep * 2.0f, contentW, 16.0f),
+                juce::Rectangle<float> (contentX, slidersTop + rowStep * 2.0f, contentW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     // セクション区切り線 ＆ 折りたたみ可能な表示レイヤー設定見出し
     const float layersSectionTop = static_cast<float> (kSettingsLayersSectionTop);
-    g.setColour (juce::Colour (0xff2a3245).withAlpha (0.8f));
+    g.setColour (dividerColour.withAlpha (0.8f));
     g.drawHorizontalLine (static_cast<int> (layersSectionTop),
                           12.0f,
                           static_cast<float> (getWidth()) - 6.0f);
@@ -1798,12 +1872,12 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
     const juce::Rectangle<float> headerBounds = getLayersHeaderBounds();
     if (isLayersHeaderHovered)
     {
-        g.setColour (juce::Colours::white.withAlpha (0.06f));
+        g.setColour (palette.textPrimary.withAlpha (0.06f));
         g.fillRoundedRectangle (headerBounds, 4.0f);
     }
 
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-    g.setColour (isLayersHeaderHovered ? juce::Colour (0xffcbd5e1) : juce::Colour (0xff94a3b8));
+    g.setColour (isLayersHeaderHovered ? labelColour : palette.textSecondary);
     g.drawText ("DISPLAY LAYERS",
                 juce::Rectangle<float> (contentX, headerBounds.getY(), contentW - 18.0f, headerBounds.getHeight()),
                 juce::Justification::centredLeft, false);
@@ -1930,9 +2004,10 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
             const int contentX = kSettingsLeftPad;
             const int contentW = juce::jmax (1, innerW - kSettingsLeftPad - kSettingsRightPad);
 
-            historySizeSlider.setBounds (contentX, kSettingsContentTopPad + 16, contentW, 22);
-            quantizeWindowSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep + 16, contentW, 22);
-            arpeggioThresholdSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16, contentW, 22);
+            themeComboBox.setBounds (contentX, kSettingsContentTopPad + 16, contentW, 22);
+            historySizeSlider.setBounds (contentX, kSettingsSlidersTop + 16, contentW, 22);
+            quantizeWindowSlider.setBounds (contentX, kSettingsSlidersTop + kSettingsSliderRowStep + 16, contentW, 22);
+            arpeggioThresholdSlider.setBounds (contentX, kSettingsSlidersTop + kSettingsSliderRowStep * 2 + 16, contentW, 22);
 
             if (showLayerToggles)
             {
@@ -1960,7 +2035,7 @@ void VloomAudioProcessorEditor::drawSettingsGearButton (juce::Graphics& g)
 
     if (isGearButtonHovered)
     {
-        g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.35f * visibilityAlpha));
+        g.setColour (activeTheme.accent.withAlpha (0.35f * visibilityAlpha));
         g.drawRoundedRectangle (gearButtonBounds, 6.0f, 1.0f);
     }
 
@@ -1990,8 +2065,8 @@ void VloomAudioProcessorEditor::drawSettingsGearButton (juce::Graphics& g)
     gearPath.setUsingNonZeroWinding (false);
 
     const juce::Colour iconColour = (isGearButtonHovered
-        ? juce::Colour (0xfff1f5f9)
-        : inactiveNoteColour.brighter (0.25f)).withMultipliedAlpha (visibilityAlpha);
+        ? activeTheme.textPrimary
+        : activeTheme.inactiveNote.brighter (0.25f)).withMultipliedAlpha (visibilityAlpha);
     g.setColour (iconColour);
     g.fillPath (gearPath);
 }
@@ -2000,11 +2075,14 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
 {
     const float a = juce::jlimit (0.0f, 1.0f, settingsModalAlpha);
 
+    const juce::Colour shadowColour  = activeTheme.background.darker (0.65f);
+    const juce::Colour dividerColour = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.30f);
+
     // 1. ドロワー左外側のソフトドロップシャドウ（全画面暗転バックドロップは廃止し、ライブプレビュー性を維持）
     const float shadowWidth = 24.0f;
     juce::ColourGradient shadowGrad (
-        juce::Colour (0xff07090e).withAlpha (0.0f),  modalCardBounds.getX() - shadowWidth, 0.0f,
-        juce::Colour (0xff07090e).withAlpha (0.48f * a), modalCardBounds.getX(), 0.0f,
+        shadowColour.withAlpha (0.0f),      modalCardBounds.getX() - shadowWidth, 0.0f,
+        shadowColour.withAlpha (0.48f * a), modalCardBounds.getX(), 0.0f,
         false);
     g.setGradientFill (shadowGrad);
     g.fillRect (modalCardBounds.getX() - shadowWidth,
@@ -2012,16 +2090,16 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
                 shadowWidth,
                 modalCardBounds.getHeight());
 
-    // 2. 右端サイドドロワー本体（半透明 Dark Slate ガラス調サーフェス）
-    g.setColour (juce::Colour (0xff161b28).withAlpha (0.86f * a));
+    // 2. 右端サイドドロワー本体（テーマに応じた半透明ガラス調サーフェス）
+    g.setColour (activeTheme.drawerBackground.withAlpha (0.86f * a));
     g.fillRect (modalCardBounds);
 
     // 左端の境界線（ボーダー）と微かなインナーハイライト
-    g.setColour (juce::Colour (0xff334155).withAlpha (0.88f * a));
+    g.setColour (activeTheme.drawerBorder.withAlpha (0.88f * a));
     g.drawLine (modalCardBounds.getX(), modalCardBounds.getY(),
                 modalCardBounds.getX(), modalCardBounds.getBottom(), 1.2f);
 
-    g.setColour (juce::Colour (0xff38bdf8).withAlpha (0.14f * a));
+    g.setColour (activeTheme.accent.withAlpha (0.14f * a));
     g.drawLine (modalCardBounds.getX() + 1.0f, modalCardBounds.getY(),
                 modalCardBounds.getX() + 1.0f, modalCardBounds.getBottom(), 1.0f);
 
@@ -2034,12 +2112,12 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
                                              contentW - 28.0f,
                                              26.0f);
     g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    g.setColour (juce::Colour (0xfff1f5f9).withAlpha (a));
+    g.setColour (activeTheme.textPrimary.withAlpha (a));
     g.drawText ("Settings", headerArea, juce::Justification::centredLeft, false);
 
     // ヘッダー区切り線
     const float headerLineY = modalCardBounds.getY() + 44.0f;
-    g.setColour (juce::Colour (0xff2a3245).withAlpha (a));
+    g.setColour (dividerColour.withAlpha (a));
     g.drawHorizontalLine (static_cast<int> (headerLineY),
                           modalCardBounds.getX() + 12.0f,
                           modalCardBounds.getRight() - 12.0f);
@@ -2047,10 +2125,10 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
     // 閉じる（×）ボタン
     if (isCloseButtonHovered)
     {
-        g.setColour (juce::Colours::white.withAlpha (0.14f * a));
+        g.setColour (activeTheme.textPrimary.withAlpha (0.14f * a));
         g.fillRoundedRectangle (modalCloseButtonBounds, 5.0f);
     }
-    g.setColour ((isCloseButtonHovered ? juce::Colour (0xfff8fafc) : juce::Colour (0xff94a3b8)).withAlpha (a));
+    g.setColour ((isCloseButtonHovered ? activeTheme.textPrimary.brighter (0.15f) : activeTheme.textSecondary).withAlpha (a));
     const juce::Point<float> closeCenter = modalCloseButtonBounds.getCentre();
     const float crossHalf = 4.5f;
     g.drawLine (closeCenter.x - crossHalf, closeCenter.y - crossHalf,
@@ -2061,7 +2139,7 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
     // 4. フッター区切り線 ＆ About（バージョン・ビルド情報）表示
     // （各スライダー・トグル項目のラベルは settingsViewport 内の SettingsContentComponent::paint で描画）
     const float footerLineY = modalCardBounds.getBottom() - 44.0f;
-    g.setColour (juce::Colour (0xff2a3245).withAlpha (a));
+    g.setColour (dividerColour.withAlpha (a));
     g.drawHorizontalLine (static_cast<int> (footerLineY),
                           modalCardBounds.getX() + 12.0f,
                           modalCardBounds.getRight() - 12.0f);
@@ -2071,12 +2149,12 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
                                               contentW,
                                               28.0f);
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
-    g.setColour (juce::Colour (0xff94a3b8).withAlpha (a));
+    g.setColour (activeTheme.textSecondary.withAlpha (a));
     const juce::String versionTitle = "VLOOM v" + juce::String (ProjectInfo::versionString);
     g.drawText (versionTitle, aboutBounds.withHeight (14.0f), juce::Justification::centredLeft, false);
 
     g.setFont (juce::FontOptions (9.5f));
-    g.setColour (juce::Colour (0xff64748b).withAlpha (a));
+    g.setColour (activeTheme.textSecondary.withAlpha (0.70f * a));
 #if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
     const juce::String buildInfo = "Debug Build (" + juce::String (__DATE__) + ")";
 #else

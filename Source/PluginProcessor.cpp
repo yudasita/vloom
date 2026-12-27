@@ -332,6 +332,19 @@ void VloomAudioProcessor::setShowGuideDots (bool show)
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
+int VloomAudioProcessor::getThemeId() const noexcept
+{
+    const int val = static_cast<int> (settingsState.getProperty ("themeId", defaultThemeId));
+    return Theme::clampThemeId (val);
+}
+
+void VloomAudioProcessor::setThemeId (int id)
+{
+    const int clamped = Theme::clampThemeId (id);
+    settingsState.setProperty ("themeId", clamped, nullptr);
+    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+}
+
 void VloomAudioProcessor::resetSettingsToDefaults()
 {
     settingsState.setProperty ("maxHistorySize", defaultMaxHistorySize, nullptr);
@@ -343,6 +356,7 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("showGuides", defaultShowGuides, nullptr);
     settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
     settingsState.setProperty ("showGuideDots", defaultShowGuideDots, nullptr);
+    settingsState.setProperty ("themeId", defaultThemeId, nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -373,6 +387,7 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowGuides (static_cast<bool> (restored.getProperty ("showGuides", defaultShowGuides)));
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
                 setShowGuideDots (static_cast<bool> (restored.getProperty ("showGuideDots", defaultShowGuideDots)));
+                setThemeId (static_cast<int> (restored.getProperty ("themeId", defaultThemeId)));
             }
         }
     }

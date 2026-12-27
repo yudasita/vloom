@@ -17,6 +17,7 @@
 #include "IntervalSurface.h"
 #include "PerspectiveProjection.h"
 #include "SplitResolution.h"
+#include "Theme.h"
 #include "VoiceLeadingSolver.h"
 #include <array>
 #include <vector>
@@ -55,11 +56,13 @@ public:
      */
     juce::Colour getIntervalColour (int dist, float depthAlpha = 1.0f) const
     {
-        const juce::Colour baseColour = (dist >= 0 && dist <= 6)
-            ? pitchLine_colours[static_cast<size_t> (dist)]
-            : juce::Colours::white;
+        const int clampedDist = juce::jlimit (0, 6, dist);
+        const juce::Colour baseColour = activeTheme.intervalColours[static_cast<size_t> (clampedDist)];
         return baseColour.withMultipliedAlpha (juce::jlimit (0.0f, 1.0f, depthAlpha));
     }
+
+    /** 指定したカラーテーマをエディタ全体および設定ドロワーUIへ即時反映する */
+    void applyTheme (Theme::ThemeId id);
 
     /**
      * 深度 Z に応じた空気遠近法（Aerial Perspective）のフォグブレンド率（0.0f〜0.88f）を計算
@@ -119,7 +122,7 @@ public:
         const float bgBlendRatio = juce::jlimit (0.0f, 0.78f, fog * 0.72f);
 
         const HarmonicColour::OkLab baseLab = HarmonicColour::toOkLab (baseColour);
-        const HarmonicColour::OkLab bgLab   = HarmonicColour::toOkLab (backgroundColour);
+        const HarmonicColour::OkLab bgLab   = HarmonicColour::toOkLab (activeTheme.background);
 
         const float scaledA = baseLab.a * chromaMultiplier;
         const float scaledB = baseLab.b * chromaMultiplier;
@@ -240,16 +243,19 @@ private:
 
         void setExpanded (bool shouldExpand);
         bool isExpanded() const noexcept { return expanded; }
+        void setPalette (const Theme::Palette& newPalette);
 
         std::function<void()> onToggleDisplayLayers;
 
     private:
         juce::Rectangle<float> getLayersHeaderBounds() const noexcept;
 
+        Theme::Palette palette { Theme::getTheme (Theme::ThemeId::DarkSlate) };
         bool expanded { false };
         bool isLayersHeaderHovered { false };
     };
 
+    juce::ComboBox themeComboBox;
     juce::Slider historySizeSlider;
     juce::Slider quantizeWindowSlider;
     juce::Slider arpeggioThresholdSlider;
@@ -283,32 +289,8 @@ private:
     const juce::StringArray circleNoteNames
         { "C", "G", "D", "A", "E", "B", "Gb", "Db", "Ab", "Eb", "Bb", "F" };
     
-    // Studio Professional / Dark Slate カラーパレット
-    const juce::Colour backgroundColour   { 0xff141720 }; // 深みのあるスレートチャコール
-    const juce::Colour circleColour       { 0xff2a3142 }; // 五度圏メインリング
-    const juce::Colour guideGridColour    { 0x24ffffff }; // 中心クロスヘア・ガイド目盛
-    const juce::Colour inactiveNoteColour { 0xff5a6378 }; // 未発音の音名テキスト
-    const juce::Colour inactiveDotColour  { 0xff252b38 }; // 未発音の12音ガイドドット
-    const juce::Colour pointColour_root   { 0xffff5a5f }; // ルート音（洗練されたコーラルアクセント）
-    const juce::Colour pointColour        { 0xfff1f5f9 }; // 通常の構成音（クリーンオフホワイト）
-    
-    // 五度圏上の距離（0〜6）に応じたインターバルカラー（MUSIC_THEORY.md 準拠）
-    // 0: 完全1度/8度 (同音・オクターブ) -> スカイブルー
-    // 1: 完全5度/4度 (最協和) -> クールシアン
-    // 2: 長2度/短7度 (モード) -> ウォームアンバー
-    // 3: 短3度/長6度 (マイナー) -> セージグリーン
-    // 4: 長3度/短6度 (メジャー) -> ミントライム
-    // 5: 短2度/長7度 (半音緊張) -> ビビッドタンジェリン
-    // 6: 増4度/減5度 (トライトーン) -> クリムゾンローズ
-    const std::array<juce::Colour, 7> pitchLine_colours = {
-        juce::Colour (0xff38bdf8),
-        juce::Colour (0xff38bdf8),
-        juce::Colour (0xfffbbf24),
-        juce::Colour (0xff34d399),
-        juce::Colour (0xffa3e635),
-        juce::Colour (0xfff97316),
-        juce::Colour (0xfff43f5e)
-    };
+    // 現在適用中のカラーテーマパレット（デフォルトは Dark Slate）
+    Theme::Palette activeTheme { Theme::getTheme (Theme::ThemeId::DarkSlate) };
 
     // 60Hz描画ループ高速化・ゼロアロケーション用キャッシュ
     std::vector<int> cachedForegroundNotes;
