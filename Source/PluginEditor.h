@@ -20,6 +20,10 @@
 #include "Theme.h"
 #include "UpdateChecker.h"
 #include "VoiceLeadingSolver.h"
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+#include "DebugMidiLogger.h"
+#include <memory>
+#endif
 #include <array>
 #include <vector>
 #include <map>
@@ -247,6 +251,9 @@ private:
     void updateUpdateStatusAppearance();
     void updatePresetSelectionUI();
     void setSettingsModalOpen (bool shouldOpen);
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    void refreshDebugLogStats();
+#endif
 
     bool isSettingsModalOpen { false };
     bool isGearButtonHovered { false };
@@ -275,6 +282,9 @@ private:
         bool isExpanded() const noexcept { return expanded; }
         void setPalette (const Theme::Palette& newPalette);
         int getUpdatesSectionTop() const noexcept;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        void setDebugSectionTop (int y) noexcept;
+#endif
 
         void setCurrentPresetName (const juce::String& name);
 
@@ -287,6 +297,9 @@ private:
         bool expanded { false };
         bool isLayersHeaderHovered { false };
         juce::String currentPresetName { "Standard" };
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        int debugSectionTop { 0 };
+#endif
     };
 
     juce::ComboBox themeComboBox;
@@ -306,6 +319,21 @@ private:
     juce::TextButton checkUpdatesButton { "Check for Updates" };
     juce::Label updateStatusLabel;
     juce::TextButton openReleaseButton { "Open Release Page" };
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    DebugMidiLogger debugMidiLogger;
+    uint64_t lastDebugLogRevision { static_cast<uint64_t> (-1) };
+    double lastDebugFeedbackTimeMs { 0.0 };
+    juce::String debugFeedbackMessage;
+    std::unique_ptr<juce::FileChooser> debugLogFileChooser;
+
+    juce::Label debugLogCountLabel;
+    juce::TextButton debugCopyLogButton { "Copy" };
+    juce::TextButton debugExportLogButton { "Export" };
+    juce::TextButton debugClearLogButton { "Clear" };
+    juce::ToggleButton debugConsoleToggle { "Console DBG" };
+    juce::Label debugStatusLabel;
+#endif
 
     SettingsContentComponent settingsContent;
     juce::Viewport settingsViewport;
