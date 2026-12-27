@@ -11,13 +11,13 @@
 
 | 項目 | 内容 |
 |---|---|
-| 名前 | MeLoom |
+| 名前 | VLOOM |
 | 種別 | オーディオプラグイン（VST3 / Standalone） |
 | カテゴリ | アナライザー / ビジュアライザー（Synth / MIDI Effect 特性） |
 | フレームワーク | JUCE (C++17) |
-| プロジェクト管理 | Projucer (`HarmonyVisualizer.jucer`) |
-| バンドル ID | `world.yuda.MeLoom` |
-| リポジトリ | https://github.com/yudasita/harmony-visualizer |
+| プロジェクト管理 | Projucer (`VLOOM.jucer`) |
+| バンドル ID | `world.yuda.VLOOM` |
+| リポジトリ | https://github.com/yudasita/vloom |
 | 目的 | MIDI 入力された和音・単音を五度圏（Circle of Fifths）上に配置し、音程間隔に応じた色彩の線分・多角形としてリアルタイムに可視化する |
 
 ---
@@ -25,20 +25,20 @@
 ## 2. どこに何があるか
 
 ```
-harmony-visualizer/               # リポジトリルート
+vloom/                           # リポジトリルート
 ├── AGENTS.md                     # 規則の正典（このファイル）
-├── HarmonyVisualizer.jucer       # Projucer プロジェクト設定（モジュール・ビルド構成の正典）
+├── VLOOM.jucer                   # Projucer プロジェクト設定（モジュール・ビルド構成の正典）
 ├── Source/                       # C++ ソースコード
 │   ├── PluginProcessor.h         # 音声・MIDI 処理プロセッサのヘッダ
 │   ├── PluginProcessor.cpp       # MIDI 受信・ノート番号の保持（processBlock）
 │   ├── PluginEditor.h            # UI / 描画エディタのヘッダ
 │   └── PluginEditor.cpp          # 五度圏・多角形・ノート名の描画ロジック（paint / resized）
 ├── Builds/                       # 各プラットフォーム向けビルドファイル（Git 管理外推奨）
-│   └── MacOSX/                   # macOS Xcode プロジェクト（HarmonyVisualizer.xcodeproj）
+│   └── MacOSX/                   # macOS Xcode プロジェクト（VLOOM.xcodeproj）
 └── JuceLibraryCode/              # JUCE 自動生成ラッパーコード（Git 管理外推奨）
 ```
 
-- `Builds/` および `JuceLibraryCode/` は Projucer によって再生成されるファイル群を含むため、直接手動編集せず、原則として `Source/` および `HarmonyVisualizer.jucer` を編集する。
+- `Builds/` および `JuceLibraryCode/` は Projucer によって再生成されるファイル群を含むため、直接手動編集せず、原則として `Source/` および `VLOOM.jucer` を編集する。
 - `.gitignore` に指定された一時ファイルや生成物はコミットしない。
 
 ---
@@ -52,13 +52,13 @@ macOS 環境で Xcode コマンドラインツール（`xcodebuild`）を使用�
 - **通常開発時は Debug 構成のみをビルドする**:
   - 機能追加、バグ修正、リファクタリング、動作確認などの通常開発サイクルでは、常に `-configuration Debug` を指定してビルドを行う。
   - Release ビルド（`-configuration Release`）はビルド時間が長く、Debug ビルド識別バッジ等も無効化されるため、公式配布物（ZIP/インストーラ）の作成やリリース時以外は原則としてビルドしない。
-  - 動作確認時も、常に `MeLoom(Debug).app` または Debug 版 VST3 プラグインを使用する。
+  - 動作確認時も、常に `VLOOM(Debug).app` または Debug 版 VST3 プラグインを使用する。
 
 ### 3.1 スタンドアロンアプリのビルド
 
 ```sh
-xcodebuild -project Builds/MacOSX/HarmonyVisualizer.xcodeproj \
-  -scheme "HarmonyVisualizer - Standalone Plugin" \
+xcodebuild -project Builds/MacOSX/VLOOM.xcodeproj \
+  -scheme "VLOOM - Standalone Plugin" \
   -configuration Debug build
 ```
 
@@ -66,14 +66,14 @@ xcodebuild -project Builds/MacOSX/HarmonyVisualizer.xcodeproj \
 
 ```sh
 # Debug ビルド成果物の起動
-open "Builds/MacOSX/build/Debug/MeLoom(Debug).app"
+open "Builds/MacOSX/build/Debug/VLOOM(Debug).app"
 ```
 
 ### 3.3 VST3 プラグインのビルド
 
 ```sh
-xcodebuild -project Builds/MacOSX/HarmonyVisualizer.xcodeproj \
-  -scheme "HarmonyVisualizer - VST3" \
+xcodebuild -project Builds/MacOSX/VLOOM.xcodeproj \
+  -scheme "VLOOM - VST3" \
   -configuration Debug build
 ```
 
@@ -103,7 +103,7 @@ xcodebuild -project Builds/MacOSX/HarmonyVisualizer.xcodeproj \
 - **クラッシュ耐性**: 配列やマップの参照（例: `pitchLine_colours.find(dist)`）では、万が一範囲外のキーが渡された場合でも範囲外アクセス・未定義動作にならないようガードを入れる。
 
 ### 4.3 ファイルの追加・削除
-- `Source/` 配下に新しい `.cpp` / `.h` を追加した場合は、Xcode プロジェクトだけでなく、**必ず `HarmonyVisualizer.jucer` にもファイルエントリを追加** する（Projucer で再保存した際に Xcode プロジェクトから消えてしまうのを防ぐため）。
+- `Source/` 配下に新しい `.cpp` / `.h` を追加した場合は、Xcode プロジェクトだけでなく、**必ず `VLOOM.jucer` にもファイルエントリを追加** する（Projucer で再保存した際に Xcode プロジェクトから消えてしまうのを防ぐため）。
 
 ---
 

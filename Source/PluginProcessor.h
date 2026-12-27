@@ -38,12 +38,12 @@ struct QueuedMidiEvent
 //==============================================================================
 /**
 */
-class HarmonyVisualizerAudioProcessor  : public juce::AudioProcessor
+class VloomAudioProcessor  : public juce::AudioProcessor
 {
 public:
     //==============================================================================
-    HarmonyVisualizerAudioProcessor();
-    ~HarmonyVisualizerAudioProcessor() override;
+    VloomAudioProcessor();
+    ~VloomAudioProcessor() override;
 
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -152,10 +152,10 @@ private:
     std::array<QueuedMidiEvent, midiFifoCapacity> midiFifoBuffer {};
     juce::AbstractFifo midiFifo { midiFifoCapacity };
 
-    juce::ValueTree settingsState { "HarmonyVisualizerSettings" };
+    juce::ValueTree settingsState { "VloomSettings" };
     std::atomic<uint32_t> settingsRevision { 1 };
 
     void pushMidiEvent (const QueuedMidiEvent& event) noexcept;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HarmonyVisualizerAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VloomAudioProcessor)
 };

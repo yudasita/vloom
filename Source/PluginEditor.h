@@ -26,11 +26,11 @@
 //==============================================================================
 /**
 */
-class HarmonyVisualizerAudioProcessorEditor  : public juce::AudioProcessorEditor, public juce::Timer
+class VloomAudioProcessorEditor  : public juce::AudioProcessorEditor, public juce::Timer
 {
 public:
-    HarmonyVisualizerAudioProcessorEditor (HarmonyVisualizerAudioProcessor&);
-    ~HarmonyVisualizerAudioProcessorEditor() override;
+    VloomAudioProcessorEditor (VloomAudioProcessor&);
+    ~VloomAudioProcessorEditor() override;
 
     //==============================================================================
     void paint (juce::Graphics&) override;
@@ -126,7 +126,7 @@ public:
 private:
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
-    HarmonyVisualizerAudioProcessor& audioProcessor;
+    VloomAudioProcessor& audioProcessor;
     
     ChordBoundaryDetector chordDetector;
     ChordHistoryQueue chordHistory { 8, 1.0f };
@@ -312,5 +312,5 @@ private:
     };
     MultiGenVoiceLeadingCache voiceLeadingCache;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HarmonyVisualizerAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VloomAudioProcessorEditor)
 };
