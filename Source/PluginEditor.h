@@ -142,6 +142,9 @@ public:
      */
     float getBackgroundGlowFactor() const noexcept
     {
+        if (!activeTheme.enableGlow)
+            return 0.0f;
+
         const float bgL = HarmonicColour::toOkLab (activeTheme.background).L;
         if (bgL <= 0.25f)
             return 1.0f;

@@ -25,10 +25,11 @@ namespace Theme
         ClassicMonochrome = 2,
         MidnightBlue = 3,
         PastelKawaii = 4,
-        MinimalWhite = 5
+        MinimalWhite = 5,
+        MinimalBlack = 6
     };
 
-    inline constexpr int themeCount = 6;
+    inline constexpr int themeCount = 7;
 
     /** 1 テーマ分の完全カラーパレット */
     struct Palette
@@ -49,6 +50,7 @@ namespace Theme
         juce::Colour textSecondary;
         std::array<juce::Colour, 7> intervalColours;
         bool isLight { false };
+        bool enableGlow { true };
     };
 
     /** 整数のテーマ ID を有効範囲（0 .. themeCount - 1）へ丸める */
@@ -64,10 +66,11 @@ namespace Theme
         {
             case ThemeId::DarkSlate:         return "Dark Slate";
             case ThemeId::CyberpunkNeon:     return "Cyberpunk Neon";
-            case ThemeId::ClassicMonochrome: return "Minimal Black";
+            case ThemeId::ClassicMonochrome: return "Pure Monochrome";
             case ThemeId::MidnightBlue:      return "Midnight Blue";
             case ThemeId::PastelKawaii:      return "Pastel Kawaii";
             case ThemeId::MinimalWhite:      return "Minimal White";
+            case ThemeId::MinimalBlack:      return "Minimal Black";
         }
 
         return "Dark Slate";
@@ -164,7 +167,7 @@ namespace Theme
                 };
 
             case ThemeId::MinimalWhite:
-                // 純白背景 × 漆黒インクの超シンプル・ギャラリーミニマルモノクローム
+                // 純白背景 × 漆黒インクの超シンプル・ギャラリーミニマルモノクローム（非発光）
                 return {
                     juce::Colour (0xfffafafa), // background（ギャラリーホワイト）
                     juce::Colour (0xffd4d4d8), // circle（ミニマルライトグレーリング）
@@ -189,7 +192,38 @@ namespace Theme
                         juce::Colour (0xff71717a), // 5: 短2度/長7度（アッシュグレー）
                         juce::Colour (0xff09090b)  // 6: トライトーン（ディープブラック）
                     },
-                    true
+                    true,
+                    false
+                };
+
+            case ThemeId::MinimalBlack:
+                // 漆黒背景 × 純白ラインのフラット・ミニマルモノクローム（非発光・Minimal White と対になるペア）
+                return {
+                    juce::Colour (0xff09090b), // background（漆黒）
+                    juce::Colour (0xff27272a), // circle（ミニマルリング）
+                    juce::Colour (0x1effffff), // guideGrid（繊細な白ガイド）
+                    juce::Colour (0xff52525b), // inactiveNote（ニュートラルグレー）
+                    juce::Colour (0xff1f1f23), // inactiveDot
+                    juce::Colour (0xffffffff), // pointRoot（純白）
+                    juce::Colour (0xffd4d4d8), // pointNormal（ライトシルバー）
+                    juce::Colour (0xfff4f4f5), // accent（クリスプホワイト）
+                    juce::Colour (0xffffffff), // pivotStart
+                    juce::Colour (0xffa1a1aa), // pivotEnd
+                    juce::Colour (0xff0f0f12), // drawerBackground
+                    juce::Colour (0xff2e2e33), // drawerBorder
+                    juce::Colour (0xfffafafa), // textPrimary
+                    juce::Colour (0xff8e8e98), // textSecondary
+                    {
+                        juce::Colour (0xffffffff), // 0: 完全1度/8度（純白）
+                        juce::Colour (0xffe4e4e7), // 1: 完全5度/4度（ブライトシルバー）
+                        juce::Colour (0xffa1a1aa), // 2: 長2度/短7度（ミディアムグレー）
+                        juce::Colour (0xffd4d4d8), // 3: 短3度/長6度（クールシルバー）
+                        juce::Colour (0xffc4c4cc), // 4: 長3度/短6度（ソフトシルバー）
+                        juce::Colour (0xff8c8c96), // 5: 短2度/長7度（スレートグレー）
+                        juce::Colour (0xfff4f4f5)  // 6: トライトーン（高コントラストホワイト）
+                    },
+                    false,
+                    false
                 };
 
             case ThemeId::MidnightBlue:
