@@ -17,6 +17,9 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "ChordEvent.h"
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+#include "DebugMidiLogger.h"
+#endif
 #include <vector>
 #include <set>
 #include <functional>
@@ -116,7 +119,7 @@ public:
                     case 4: score += 2.5f; break;  // 長3度 / 短6度（明るい協和）
                     case 2: score -= 1.5f; break;  // 長2度 / 短7度（全音の穏やかな緊張）
                     case 5: score -= 4.5f; break;  // 短2度 / 長7度（半音の鋭い不協和・濁り）
-                    case 6: score -= 2.5f; break;  // 増4度 / 減5度（トライトーン緊張）
+                    case 6: score -= 1.0f; break;  // 増4度 / 減5度（機能和声上の軽い緊張；半音衝突と区別）
                     default: break;
                 }
             }
@@ -219,11 +222,23 @@ public:
             if (currentTimeMs >= windowStartTimeMs + quantizeWindowMs)
             {
                 // クオンタイズ窓が満了
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                if (debugLogger != nullptr)
+                {
+                    debugLogger->logDecision (
+                        DebugMidiLogger::Category::Decision,
+                        currentTimeMs,
+                        "quantize window expired (winNotes=" + DebugMidiLogger::formatNoteList (notesInCurrentWindow)
+                        + " acc=" + DebugMidiLogger::formatNoteSet (accumulatedNotes) + ")");
+                }
+#endif
                 commitAccumulatedNotes (currentTimeMs);
                 isWindowOpen = false;
                 notesInCurrentWindow.clear();
             }
         }
+
+        resolvePendingAppoggiaturaOff (currentTimeMs);
 
         // リペダリング猶予時間（仮想サスティン）の満了判定
         if (isInRepedalWindow && (currentTimeMs - repedalWindowStartTimeMs >= repedalWindowMs))
@@ -232,6 +247,9 @@ public:
             repedalNotes.clear();
             refreshSoundingNotes();
 
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            bool dimmedByRepedalExpire = false;
+#endif
             if (currentlyHeldNotes.empty() && !isPedalDown)
             {
                 hasActiveCommittedChord = false;
@@ -239,8 +257,20 @@ public:
                 if (!currentState.notes.empty())
                 {
                     currentState.isDimmed = true;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                    dimmedByRepedalExpire = true;
+#endif
                 }
             }
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            if (debugLogger != nullptr)
+            {
+                debugLogger->logDecision (
+                    DebugMidiLogger::Category::Pedal,
+                    currentTimeMs,
+                    juce::String ("repedal window expired") + (dimmedByRepedalExpire ? " -> dimmed" : ""));
+            }
+#endif
         }
 
         // 離鍵状態（現在押鍵数0、ペダルOFF、かつリペダリング仮想サスティン保持なし）の判定
@@ -260,6 +290,10 @@ public:
 
     void setNewChordCallback (NewChordCallback callback) { onNewChord = std::move (callback); }
     void setUpdateChordCallback (UpdateChordCallback callback) { onUpdateChord = std::move (callback); }
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    void setDebugLogger (DebugMidiLogger* logger) noexcept { debugLogger = logger; }
+#endif
 
     void reset()
     {
@@ -282,20 +316,96 @@ public:
         lastNoteOnTimeMs = -9999.0;
         lastTopNote = -1;
         lastTopNoteTimeMs = -9999.0;
+        clearPendingAppoggiaturaOff();
         hasActiveCommittedChord = false;
         isBuildingInitialChord = false;
         isInitialArpeggioForPedalAllowed = true;
         isNewChordStrike = false;
         currentState = ChordState();
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        if (debugLogger != nullptr)
+            debugLogger->logDecision (DebugMidiLogger::Category::State, juce::Time::getMillisecondCounterHiRes(), "detector reset");
+#endif
     }
 
 private:
-    void checkAndExpireInitialArpeggio (double currentTimeMs) noexcept
+    void checkAndExpireInitialArpeggio (double currentTimeMs)
     {
-        if (isBuildingInitialChord && lastNoteOnTimeMs > 0.0 && (currentTimeMs - lastNoteOnTimeMs >= arpeggioThresholdMs))
+        if ((isBuildingInitialChord || isInitialArpeggioForPedalAllowed)
+            && lastNoteOnTimeMs > 0.0
+            && (currentTimeMs - lastNoteOnTimeMs >= arpeggioThresholdMs))
         {
             isBuildingInitialChord = false;
             isInitialArpeggioForPedalAllowed = false;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            if (debugLogger != nullptr)
+            {
+                debugLogger->logDecision (
+                    DebugMidiLogger::Category::Decision,
+                    currentTimeMs,
+                    "initial arpeggio expired (elapsed=" + juce::String (currentTimeMs - lastNoteOnTimeMs, 1) + " ms)");
+            }
+#endif
+        }
+    }
+
+    void clearPendingAppoggiaturaOff() noexcept
+    {
+        pendingAppoggiaturaOffNote = -1;
+        pendingAppoggiaturaOffTimeMs = -9999.0;
+    }
+
+    void resolvePendingAppoggiaturaOff (double currentTimeMs)
+    {
+        if (pendingAppoggiaturaOffNote < 0)
+            return;
+
+        const double graceMs = std::max (quantizeWindowMs, 60.0);
+        if ((currentTimeMs - pendingAppoggiaturaOffTimeMs) < graceMs)
+            return;
+
+        const int pendingNote = pendingAppoggiaturaOffNote;
+        clearPendingAppoggiaturaOff();
+
+        if (!hasActiveCommittedChord || isBuildingInitialChord || currentState.notes.empty())
+            return;
+
+        if (pendingNote != lastTopNote
+            || currentlyHeldNotes.size() < static_cast<size_t> (minNotesForChord)
+            || currentlyHeldNotes.find (pendingNote) != currentlyHeldNotes.end())
+            return;
+
+        auto it = std::find (currentState.notes.begin(), currentState.notes.end(), pendingNote);
+        if (it == currentState.notes.end())
+            return;
+
+        std::vector<int> remainingNotes = currentState.notes;
+        remainingNotes.erase (std::remove (remainingNotes.begin(), remainingNotes.end(), pendingNote), remainingNotes.end());
+
+        if (remainingNotes.size() < static_cast<size_t> (std::max (minNotesForChord, 3)))
+            return;
+
+        const float currentStability = calculateChordStability (currentState.notes);
+        const float remainingStability = calculateChordStability (remainingNotes);
+
+        if (remainingStability > currentStability + 0.5f)
+        {
+            currentState.notes = remainingNotes;
+            accumulatedNotes = std::set<int> (remainingNotes.begin(), remainingNotes.end());
+            lastTopNote = currentState.notes.back();
+            lastTopNoteTimeMs = currentTimeMs;
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            logDebugChord (DebugMidiLogger::Category::UpdateChord,
+                           currentTimeMs,
+                           currentState.notes,
+                           "appoggiatura noteOff release (removed "
+                           + DebugMidiLogger::formatNote (pendingNote)
+                           + ", stab " + juce::String (currentStability, 1)
+                           + " -> " + juce::String (remainingStability, 1) + ")");
+#endif
+            if (onUpdateChord)
+                onUpdateChord (currentState.notes);
         }
     }
 
@@ -344,8 +454,22 @@ private:
     ChordState currentState;
     NewChordCallback onNewChord;
     UpdateChordCallback onUpdateChord;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    DebugMidiLogger* debugLogger { nullptr };
+
+    void logDebugChord (DebugMidiLogger::Category category,
+                        double currentTimeMs,
+                        const std::vector<int>& notes,
+                        const juce::String& reason) const
+    {
+        if (debugLogger != nullptr)
+            debugLogger->logChordOutput (category, currentTimeMs, notes, calculateChordStability (notes), reason);
+    }
+#endif
 
     double lastCommitTimeMs { -9999.0 };
+    int pendingAppoggiaturaOffNote { -1 };     // 離鍵後の微小猶予中に保留している倚音・掛留音候補
+    double pendingAppoggiaturaOffTimeMs { -9999.0 };
     double syncopationThresholdMs { 400.0 }; // 後踏みペダル（シンコペーション・ペダル）許容時間窓(ms)
 
     void refreshSoundingNotes()
@@ -394,7 +518,13 @@ private:
         {
             isInRepedalWindow = false;
             repedalNotes.clear();
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            if (debugLogger != nullptr)
+                debugLogger->logDecision (DebugMidiLogger::Category::Pedal, currentTimeMs, "repedal window expired on NoteOn");
+#endif
         }
+
+        clearPendingAppoggiaturaOff();
 
         // 新規に打鍵されたノートは過去の押しっぱなし除外対象から解除
         staleHeldNotes.erase (noteNumber);
@@ -494,6 +624,22 @@ private:
         notesInCurrentWindow.push_back (noteNumber);
         isWindowOpen = true;
         windowStartTimeMs = currentTimeMs;
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        if (debugLogger != nullptr)
+        {
+            debugLogger->logDecision (
+                DebugMidiLogger::Category::Decision,
+                currentTimeMs,
+                "noteOn " + DebugMidiLogger::formatNote (noteNumber)
+                + (isArpeggioContinuation ? " [arpeggio-cont]" : " [new-strike]")
+                + " dt=" + (elapsedSinceLastNote < 90000.0 ? juce::String (elapsedSinceLastNote, 1) : juce::String ("-"))
+                + " pedal=" + juce::String (isPedalDown ? "ON" : "OFF")
+                + " repedalWin=" + juce::String (isInRepedalWindow ? "ON" : "OFF")
+                + " acc=" + DebugMidiLogger::formatNoteSet (accumulatedNotes)
+                + (staleHeldNotes.empty() ? juce::String() : (" stale=" + DebugMidiLogger::formatNoteSet (staleHeldNotes))));
+        }
+#endif
     }
 
     void handleNoteOff (int noteNumber, double currentTimeMs)
@@ -506,10 +652,21 @@ private:
         // コード安定度に基づく後追い解決（倚音・掛留音の離鍵による収束）:
         // 和音確定直後（appoggiaturaResolutionWindowMs以内）かつアルペジオ構築完了後に、
         // 【最高音（トップノート）として打鍵された不安定音】が離鍵され、
-        // 残った保持音の安定度が向上した場合にのみ、確定コードからその不安定音を除外して安定コードへ上書き更新する。
-        if (hasActiveCommittedChord && !isBuildingInitialChord && !currentState.notes.empty()
-            && noteNumber == lastTopNote
-            && (currentTimeMs - lastCommitTimeMs) <= appoggiaturaResolutionWindowMs)
+        // 他の構成音を保持したまま残った和音の安定度が向上した場合にのみ除外する。
+        // コード全体の離鍵時のわずかなタイミング差（数ms〜数十ms）で誤削除されないよう、
+        // 即時除外せず微小猶予窓の満了時に update() で再検証する。
+        if (pendingAppoggiaturaOffNote >= 0)
+        {
+            if (currentlyHeldNotes.size() < static_cast<size_t> (minNotesForChord)
+                || std::find (currentState.notes.begin(), currentState.notes.end(), noteNumber) != currentState.notes.end())
+            {
+                clearPendingAppoggiaturaOff();
+            }
+        }
+        else if (hasActiveCommittedChord && !isBuildingInitialChord && !currentState.notes.empty()
+                 && noteNumber == lastTopNote
+                 && (currentTimeMs - lastCommitTimeMs) <= appoggiaturaResolutionWindowMs
+                 && currentlyHeldNotes.size() >= static_cast<size_t> (minNotesForChord))
         {
             auto it = std::find (currentState.notes.begin(), currentState.notes.end(), noteNumber);
             if (it != currentState.notes.end())
@@ -517,29 +674,43 @@ private:
                 std::vector<int> remainingNotes = currentState.notes;
                 remainingNotes.erase (std::remove (remainingNotes.begin(), remainingNotes.end(), noteNumber), remainingNotes.end());
 
-                if (remainingNotes.size() >= static_cast<size_t> (minNotesForChord))
+                if (remainingNotes.size() >= static_cast<size_t> (std::max (minNotesForChord, 3)))
                 {
                     const float currentStability = calculateChordStability (currentState.notes);
                     const float remainingStability = calculateChordStability (remainingNotes);
 
                     if (remainingStability > currentStability + 0.5f)
                     {
-                        currentState.notes = remainingNotes;
-                        accumulatedNotes = std::set<int> (remainingNotes.begin(), remainingNotes.end());
-                        if (!currentState.notes.empty())
+                        pendingAppoggiaturaOffNote = noteNumber;
+                        pendingAppoggiaturaOffTimeMs = currentTimeMs;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                        if (debugLogger != nullptr)
                         {
-                            lastTopNote = currentState.notes.back();
-                            lastTopNoteTimeMs = currentTimeMs;
+                            debugLogger->logDecision (
+                                DebugMidiLogger::Category::Decision,
+                                currentTimeMs,
+                                "appoggiatura noteOff pending " + DebugMidiLogger::formatNote (noteNumber)
+                                + " (stab " + juce::String (currentStability, 1)
+                                + " -> " + juce::String (remainingStability, 1) + ")");
                         }
-
-                        if (onUpdateChord)
-                            onUpdateChord (currentState.notes);
+#endif
                     }
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                    else if (debugLogger != nullptr)
+                    {
+                        debugLogger->logDecision (
+                            DebugMidiLogger::Category::Decision,
+                            currentTimeMs,
+                            "noteOff release kept " + DebugMidiLogger::formatNote (noteNumber)
+                            + " (stab " + juce::String (currentStability, 1)
+                            + " -> " + juce::String (remainingStability, 1) + ", not > +0.5)");
+                    }
+#endif
                 }
             }
         }
 
-        if (noteNumber == lastTopNote)
+        if (noteNumber == lastTopNote && pendingAppoggiaturaOffNote != noteNumber)
         {
             lastTopNote = !currentState.notes.empty() ? currentState.notes.back() : -1;
             lastTopNoteTimeMs = currentTimeMs;
@@ -557,6 +728,9 @@ private:
         {
             // ペダルが踏まれた（ON）：現在押している鍵盤、およびリペダリング猶予中に打鍵された仮想保持音を正式なサスティン対象に引き継ぐ
             sustainedNotes = currentlyHeldNotes;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            const bool mergedRepedal = isInRepedalWindow && !repedalNotes.empty();
+#endif
             if (isInRepedalWindow)
             {
                 sustainedNotes.insert (repedalNotes.begin(), repedalNotes.end());
@@ -564,11 +738,22 @@ private:
                 repedalNotes.clear();
             }
             isInitialArpeggioForPedalAllowed = true;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            if (debugLogger != nullptr)
+            {
+                debugLogger->logDecision (
+                    DebugMidiLogger::Category::Pedal,
+                    currentTimeMs,
+                    "pedal ON (sustained=" + DebugMidiLogger::formatNoteSet (sustainedNotes)
+                    + (mergedRepedal ? " [merged-repedal]" : "") + ")");
+            }
+#endif
         }
         else if (isPedalDown && !down)
         {
             // ペダルが離された（OFF）
             isInitialArpeggioForPedalAllowed = true;
+            clearPendingAppoggiaturaOff();
             pedalReleasedSinceLastChord = true;
             sustainedNotes.clear();
 
@@ -595,12 +780,26 @@ private:
                     currentState.isDimmed = true;
                     hasActiveCommittedChord = false;
                 }
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                if (debugLogger != nullptr)
+                    debugLogger->logDecision (DebugMidiLogger::Category::Pedal, currentTimeMs, "pedal OFF -> all keys up, dimmed");
+#endif
             }
             else if (newlyHeldNotes.empty())
             {
                 // 現在押鍵されているノートがすべて直前コードから押しっぱなしの古いノート（または同一コード）である場合：
                 // 重複コミット（onNewChord）を抑止し、古いノートが次コードに混ざらないよう蓄積をリセットする
                 accumulatedNotes.clear();
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                if (debugLogger != nullptr)
+                {
+                    debugLogger->logDecision (
+                        DebugMidiLogger::Category::Pedal,
+                        currentTimeMs,
+                        "pedal OFF -> stale-only keys held, duplicate commit suppressed (stale="
+                        + DebugMidiLogger::formatNoteSet (staleHeldNotes) + ")");
+                }
+#endif
             }
             else
             {
@@ -618,6 +817,16 @@ private:
                     // 打鍵のクオンタイズ窓が開いている最中であれば、クオンタイズ窓の満了に確定を委ねる
                     hasActiveCommittedChord = false;
                     pedalReleasedSinceLastChord = false;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                    if (debugLogger != nullptr)
+                    {
+                        debugLogger->logDecision (
+                            DebugMidiLogger::Category::Pedal,
+                            currentTimeMs,
+                            "pedal OFF -> quantize window open, deferring commit (newlyHeld="
+                            + DebugMidiLogger::formatNoteList (newlyHeldNotes) + ")");
+                    }
+#endif
                 }
                 else if (newlyHeldNotes.size() >= static_cast<size_t> (minNotesForChord))
                 {
@@ -635,9 +844,25 @@ private:
                         lastCommitTimeMs = currentTimeMs;
                         committedHeldNotes = currentlyHeldNotes;
 
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                        logDebugChord (DebugMidiLogger::Category::NewChord,
+                                       currentTimeMs,
+                                       currentState.notes,
+                                       "pedal OFF purge (repedal/syncopation)");
+#endif
                         if (onNewChord)
                             onNewChord (currentState.notes);
                     }
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                    else if (debugLogger != nullptr)
+                    {
+                        debugLogger->logDecision (
+                            DebugMidiLogger::Category::Decision,
+                            currentTimeMs,
+                            "pedal OFF purge skipped: identical to current chord "
+                            + DebugMidiLogger::formatNoteList (newlyHeldNotes));
+                    }
+#endif
                 }
                 else
                 {
@@ -645,6 +870,16 @@ private:
                     hasActiveCommittedChord = false;
                     isBuildingInitialChord = true;
                     pedalReleasedSinceLastChord = false;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                    if (debugLogger != nullptr)
+                    {
+                        debugLogger->logDecision (
+                            DebugMidiLogger::Category::Pedal,
+                            currentTimeMs,
+                            "pedal OFF -> newlyHeld below minNotes (newlyHeld="
+                            + DebugMidiLogger::formatNoteList (newlyHeldNotes) + ")");
+                    }
+#endif
                 }
             }
         }
@@ -669,10 +904,20 @@ private:
         isBuildingInitialChord = false;
         lastTopNote = -1;
         lastTopNoteTimeMs = -9999.0;
+        clearPendingAppoggiaturaOff();
         refreshSoundingNotes();
 
         if (!currentState.notes.empty())
             currentState.isDimmed = true;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        if (debugLogger != nullptr)
+        {
+            debugLogger->logDecision (
+                DebugMidiLogger::Category::State,
+                currentTimeMs,
+                juce::String ("allNotesOff handled (dimmed=") + (currentState.isDimmed ? "true" : "false") + ")");
+        }
+#endif
     }
 
     void commitAccumulatedNotes (double currentTimeMs)
@@ -688,6 +933,16 @@ private:
         // （単音演奏時は外周リングの soundingNotes のみ点灯させ、オクターブユニゾン等の2音以上はコードとして確定する）
         if (accumulatedNotes.size() < static_cast<size_t> (minNotesForChord))
         {
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            if (debugLogger != nullptr)
+            {
+                debugLogger->logDecision (
+                    DebugMidiLogger::Category::Decision,
+                    currentTimeMs,
+                    "skip commit: below minNotes (" + juce::String (static_cast<int> (accumulatedNotes.size()))
+                    + "/" + juce::String (minNotesForChord) + ") acc=" + DebugMidiLogger::formatNoteSet (accumulatedNotes));
+            }
+#endif
             return;
         }
 
@@ -695,15 +950,28 @@ private:
         for (int n : accumulatedNotes)
             uniquePitchClasses.insert (ChordEvent::normalizePitchClass (n));
 
-        const double elapsedSinceLastNote = (lastNoteOnTimeMs > 0.0) ? (currentTimeMs - lastNoteOnTimeMs) : 99999.0;
-        if (numNewNotes >= 3 || (numNewNotes >= minNotesForChord && elapsedSinceLastNote > arpeggioThresholdMs))
+        checkAndExpireInitialArpeggio (currentTimeMs);
+
+        // 既にアクティブなコードがある状態で再び複数音がまとめて打鍵された場合（反復打鍵・別和音ストローク）は、
+        // 初期アルペジオ構築フェーズを終了する（初回ブロック和音＋直後の上声アルペジオ追加は arpeggioThresholdMs まで許容）
+        if (hasActiveCommittedChord && numNewNotes >= minNotesForChord)
         {
-            // 同時打鍵で完全な和音が鳴らされた場合（和音ストローク）、アルペジオ初期構築は完了
             isInitialArpeggioForPedalAllowed = false;
             isBuildingInitialChord = false;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            if (debugLogger != nullptr)
+            {
+                debugLogger->logDecision (
+                    DebugMidiLogger::Category::Decision,
+                    currentTimeMs,
+                    "initial arpeggio completed by chord strike (winCount=" + juce::String (numNewNotes) + ")");
+            }
+#endif
         }
-
-        checkAndExpireInitialArpeggio (currentTimeMs);
+        else if (numNewNotes >= 3)
+        {
+            isBuildingInitialChord = false;
+        }
 
         // =========================================================================
         // Issue 47: メロディ・経過音（非和声音）の自動判定とコード安定度に基づく後追い解決
@@ -728,6 +996,16 @@ private:
             if (isBassChange)
             {
                 isBuildingInitialChord = true;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                if (debugLogger != nullptr)
+                {
+                    debugLogger->logDecision (
+                        DebugMidiLogger::Category::Decision,
+                        currentTimeMs,
+                        "bass change detected -> allow new chord (newNote=" + DebugMidiLogger::formatNote (newNote)
+                        + ", currentBass=" + DebugMidiLogger::formatNote (currentBass) + ")");
+                }
+#endif
             }
             else
             {
@@ -799,7 +1077,16 @@ private:
                         lastCommitTimeMs = currentTimeMs;
                         lastTopNote = newNote;
                         lastTopNoteTimeMs = currentTimeMs;
+                        isInitialArpeggioForPedalAllowed = false;
 
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                        logDebugChord (DebugMidiLogger::Category::UpdateChord,
+                                       currentTimeMs,
+                                       currentState.notes,
+                                       "appoggiatura/tension resolved ("
+                                       + DebugMidiLogger::formatNote (prevTop) + " -> " + DebugMidiLogger::formatNote (newNote)
+                                       + ", stab " + juce::String (currentStability, 1) + " -> " + juce::String (candidateStability, 1) + ")");
+#endif
                         if (onUpdateChord)
                             onUpdateChord (currentState.notes);
 
@@ -812,7 +1099,20 @@ private:
                         accumulatedNotes.erase (newNote);
                         lastTopNote = newNote;
                         lastTopNoteTimeMs = currentTimeMs;
+                        isInitialArpeggioForPedalAllowed = false;
                         isNewChordStrike = false;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                        if (debugLogger != nullptr)
+                        {
+                            debugLogger->logDecision (
+                                DebugMidiLogger::Category::Decision,
+                                currentTimeMs,
+                                "passing/non-chord tone excluded: " + DebugMidiLogger::formatNote (newNote)
+                                + " (prevTop=" + DebugMidiLogger::formatNote (prevTop)
+                                + ", stab " + juce::String (currentStability, 1)
+                                + " -> " + juce::String (candidateStability, 1) + ", not > +0.5)");
+                        }
+#endif
                         return;
                     }
                 }
@@ -856,19 +1156,30 @@ private:
         // ペダル保持中のコード変化防止:
         // ペダルが踏まれており、既にコードが確定している場合、
         // ペダル保持中に打鍵されたメロディ・経過音・倚音・反復打鍵等による新コード生成は無視する。
-        // （コード進行はペダル踏み直し時に確定される）
-        if (isPedalDown && hasActiveCommittedChord && !(isSubsetGrowth && !isNewChordStrike))
+        // （ただし、初回アルペジオ構築中の包含成長は許容）
+        if (isPedalDown && hasActiveCommittedChord && !(isSubsetGrowth && !isNewChordStrike && isInitialArpeggioForPedalAllowed))
         {
             // 最前面コード構成音は維持し、onNewChord（新リング送出）は行わない
             currentState.isDimmed = false;
             currentState.isChordCommitted = true;
             lastCommitTimeMs = currentTimeMs;
+            isInitialArpeggioForPedalAllowed = false;
             if (!newNotes.empty())
             {
                 lastTopNote = newNotes.back();
                 lastTopNoteTimeMs = currentTimeMs;
             }
             isNewChordStrike = false;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            if (debugLogger != nullptr)
+            {
+                debugLogger->logDecision (
+                    DebugMidiLogger::Category::Decision,
+                    currentTimeMs,
+                    "pedal hold guard: suppressed commit (cand=" + DebugMidiLogger::formatNoteList (newNotes)
+                    + ", current=" + DebugMidiLogger::formatNoteList (currentState.notes) + ")");
+            }
+#endif
             return;
         }
 
@@ -883,11 +1194,22 @@ private:
             lastTopNoteTimeMs = currentTimeMs;
         }
 
+        if (!isDifferentChord && isPedalDown && hasActiveCommittedChord)
+        {
+            isInitialArpeggioForPedalAllowed = false;
+        }
+
         if (isDifferentChord)
         {
             if (hasActiveCommittedChord && isSubsetGrowth && !isNewChordStrike)
             {
                 // アルペジオによる構成音追加：最前面（Z=0）を上書き更新（奥へは押し出さない）
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                logDebugChord (DebugMidiLogger::Category::UpdateChord,
+                               currentTimeMs,
+                               currentState.notes,
+                               "arpeggio subset growth");
+#endif
                 if (onUpdateChord)
                     onUpdateChord (currentState.notes);
             }
@@ -895,10 +1217,25 @@ private:
             {
                 // 新コードへの進行または新規和音打鍵：直前のコードを奥へ送り、新コードを最前面へプッシュ
                 hasActiveCommittedChord = true;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                logDebugChord (DebugMidiLogger::Category::NewChord,
+                               currentTimeMs,
+                               currentState.notes,
+                               "new chord committed");
+#endif
                 if (onNewChord)
                     onNewChord (currentState.notes);
             }
         }
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        else if (debugLogger != nullptr)
+        {
+            debugLogger->logDecision (
+                DebugMidiLogger::Category::Decision,
+                currentTimeMs,
+                "skip commit: identical to current chord " + DebugMidiLogger::formatNoteList (newNotes));
+        }
+#endif
         isNewChordStrike = false;
     }
 };

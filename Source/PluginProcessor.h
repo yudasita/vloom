@@ -93,7 +93,6 @@ public:
     static constexpr bool defaultShowPastChords = true;
     static constexpr bool defaultShowGuides = true;
     static constexpr bool defaultShowNoteNames = true;
-    static constexpr bool defaultShowGuideDots = true;
 
     static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
 
@@ -114,7 +113,6 @@ public:
         bool showPastChords;
         bool showGuides;
         bool showNoteNames;
-        bool showGuideDots;
     };
 
     static constexpr const char* defaultPresetId = "standard";
@@ -153,9 +151,6 @@ public:
 
     bool getShowNoteNames() const noexcept;
     void setShowNoteNames (bool show);
-
-    bool getShowGuideDots() const noexcept;
-    void setShowGuideDots (bool show);
 
     int getThemeId() const noexcept;
     void setThemeId (int id);
