@@ -42,6 +42,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         const int selectedIdx = Theme::clampThemeId (themeComboBox.getSelectedId() - 1);
         audioProcessor.setThemeId (selectedIdx);
         applyTheme (static_cast<Theme::ThemeId> (selectedIdx));
+        updateResetButtonVisibilities();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
     settingsContent.addAndMakeVisible (themeComboBox);
@@ -66,6 +67,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         audioProcessor.setMaxHistorySize (newSize);
         chordHistory.setMaxHistorySize (static_cast<size_t> (newSize));
         updatePresetSelectionUI();
+        updateResetButtonVisibilities();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
 
@@ -75,6 +77,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         const double newMs = quantizeWindowSlider.getValue();
         audioProcessor.setQuantizeWindowMs (newMs);
         chordDetector.setQuantizeWindowMs (newMs);
+        updateResetButtonVisibilities();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
 
@@ -84,6 +87,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         const double newMs = arpeggioThresholdSlider.getValue();
         audioProcessor.setArpeggioThresholdMs (newMs);
         chordDetector.setArpeggioThresholdMs (newMs);
+        updateResetButtonVisibilities();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
 
@@ -99,6 +103,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         audioProcessor.setLayoutMode (mode);
         projection.setLayoutMode (static_cast<PerspectiveProjection::LayoutMode> (mode));
         updatePresetSelectionUI();
+        updateResetButtonVisibilities();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
         repaint();
     };
@@ -110,6 +115,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         {
             (audioProcessor.*setter) (toggle.getToggleState());
             updatePresetSelectionUI();
+            updateResetButtonVisibilities();
             lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
             repaint();
         };
@@ -121,8 +127,48 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     configureToggle (showPastChordsToggle, &VloomAudioProcessor::setShowPastChords);
     configureToggle (showGuidesToggle, &VloomAudioProcessor::setShowGuides);
     configureToggle (showNoteNamesToggle, &VloomAudioProcessor::setShowNoteNames);
-    configureToggle (showGuideDotsToggle, &VloomAudioProcessor::setShowGuideDots);
     configureToggle (autoExposureToggle, &VloomAudioProcessor::setEnableAutoExposure);
+
+    // 表示クリア用 MIDI CC トリガー設定（1行構成・空欄で無効 / 0〜127で有効）
+    clearTriggerNumberEditor.setMultiLine (false);
+    clearTriggerNumberEditor.setReturnKeyStartsNewLine (false);
+    clearTriggerNumberEditor.setInputRestrictions (3, "0123456789");
+    clearTriggerNumberEditor.setSelectAllWhenFocused (true);
+    clearTriggerNumberEditor.setJustification (juce::Justification::centred);
+    clearTriggerNumberEditor.setFont (juce::FontOptions (12.0f));
+    clearTriggerNumberEditor.onTextChange = [this]()
+    {
+        const auto text = clearTriggerNumberEditor.getText().trim();
+        const int targetNum = text.isEmpty()
+            ? -1
+            : VloomAudioProcessor::clampClearMidiTriggerNumber (text.getIntValue());
+        audioProcessor.setClearMidiTriggerNumber (targetNum);
+        lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
+        updateResetButtonVisibilities();
+    };
+    auto commitClearCcNumber = [this]()
+    {
+        const auto text = clearTriggerNumberEditor.getText().trim();
+        const int targetNum = text.isEmpty()
+            ? -1
+            : VloomAudioProcessor::clampClearMidiTriggerNumber (text.getIntValue());
+        audioProcessor.setClearMidiTriggerNumber (targetNum);
+        clearTriggerNumberEditor.setText (targetNum >= 0 ? juce::String (targetNum) : juce::String(), juce::dontSendNotification);
+        lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
+    };
+    clearTriggerNumberEditor.onReturnKey = [this, commitClearCcNumber]()
+    {
+        commitClearCcNumber();
+        clearTriggerNumberEditor.giveAwayKeyboardFocus();
+    };
+    clearTriggerNumberEditor.onFocusLost = commitClearCcNumber;
+    clearTriggerNumberEditor.onEscapeKey = [this]()
+    {
+        const int currentNum = audioProcessor.getClearMidiTriggerNumber();
+        clearTriggerNumberEditor.setText (currentNum >= 0 ? juce::String (currentNum) : juce::String(), juce::dontSendNotification);
+        clearTriggerNumberEditor.giveAwayKeyboardFocus();
+    };
+    settingsContent.addAndMakeVisible (clearTriggerNumberEditor);
 
     const auto& presets = VloomAudioProcessor::getDisplayPresets();
     for (size_t i = 0; i < presetButtons.size(); ++i)
@@ -171,18 +217,174 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     };
     settingsContent.addChildComponent (openReleaseButton);
 
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    chordDetector.setDebugLogger (&debugMidiLogger);
+
+    debugLogCountLabel.setFont (juce::FontOptions (10.0f));
+    debugLogCountLabel.setJustificationType (juce::Justification::centredRight);
+    debugLogCountLabel.setBorderSize (juce::BorderSize<int> (0));
+    debugLogCountLabel.setMinimumHorizontalScale (0.75f);
+    debugLogCountLabel.setInterceptsMouseClicks (false, false);
+    settingsContent.addAndMakeVisible (debugLogCountLabel);
+
+    debugCopyLogButton.onClick = [this]()
+    {
+        const juce::String logText = debugMidiLogger.exportAsText();
+        juce::SystemClipboard::copyTextToClipboard (logText);
+        debugFeedbackMessage = "Copied " + juce::String (static_cast<int> (debugMidiLogger.getEntryCount())) + " entries";
+        lastDebugFeedbackTimeMs = juce::Time::getMillisecondCounterHiRes();
+        debugStatusLabel.setText (debugFeedbackMessage, juce::dontSendNotification);
+    };
+    settingsContent.addAndMakeVisible (debugCopyLogButton);
+
+    debugExportLogButton.onClick = [this]()
+    {
+        const juce::String defaultName = "vloom-debug-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S") + ".log";
+        const juce::File defaultFile = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                           .getChildFile (defaultName);
+        const juce::String textToSave = debugMidiLogger.exportAsText();
+        debugLogFileChooser = std::make_unique<juce::FileChooser> ("Export VLOOM Debug Log", defaultFile, "*.log;*.txt");
+        juce::Component::SafePointer<VloomAudioProcessorEditor> safeThis (this);
+        debugLogFileChooser->launchAsync (
+            juce::FileBrowserComponent::saveMode
+                | juce::FileBrowserComponent::canSelectFiles
+                | juce::FileBrowserComponent::warnAboutOverwriting,
+            [safeThis, textToSave] (const juce::FileChooser& chooser)
+            {
+                if (safeThis == nullptr)
+                    return;
+
+                const juce::File targetFile = chooser.getResult();
+                if (targetFile != juce::File())
+                {
+                    const bool saved = targetFile.replaceWithText (textToSave, false, false, "\n");
+                    safeThis->debugFeedbackMessage = saved
+                        ? ("Saved: " + targetFile.getFileName())
+                        : "Export failed";
+                    safeThis->lastDebugFeedbackTimeMs = juce::Time::getMillisecondCounterHiRes();
+                    safeThis->debugStatusLabel.setText (safeThis->debugFeedbackMessage, juce::dontSendNotification);
+                }
+                safeThis->debugLogFileChooser.reset();
+            });
+    };
+    settingsContent.addAndMakeVisible (debugExportLogButton);
+
+    debugClearLogButton.onClick = [this]()
+    {
+        debugMidiLogger.clear (juce::Time::getMillisecondCounterHiRes());
+        lastDebugLogRevision = static_cast<uint64_t> (-1);
+        debugFeedbackMessage = "Cleared";
+        lastDebugFeedbackTimeMs = juce::Time::getMillisecondCounterHiRes();
+        refreshDebugLogStats();
+    };
+    settingsContent.addAndMakeVisible (debugClearLogButton);
+
+    debugConsoleToggle.setToggleState (false, juce::dontSendNotification);
+    debugConsoleToggle.onClick = [this]()
+    {
+        const bool enabled = debugConsoleToggle.getToggleState();
+        debugMidiLogger.setConsoleOutputEnabled (enabled);
+        debugFeedbackMessage = enabled ? "Console DBG: ON" : "Console DBG: OFF";
+        lastDebugFeedbackTimeMs = juce::Time::getMillisecondCounterHiRes();
+        debugStatusLabel.setText (debugFeedbackMessage, juce::dontSendNotification);
+    };
+    settingsContent.addAndMakeVisible (debugConsoleToggle);
+
+    debugStatusLabel.setFont (juce::FontOptions (10.0f));
+    debugStatusLabel.setJustificationType (juce::Justification::centredLeft);
+    debugStatusLabel.setBorderSize (juce::BorderSize<int> (0));
+    debugStatusLabel.setMinimumHorizontalScale (0.75f);
+    debugStatusLabel.setInterceptsMouseClicks (false, false);
+    settingsContent.addAndMakeVisible (debugStatusLabel);
+#endif
+
     settingsViewport.setViewedComponent (&settingsContent, false);
     settingsViewport.setScrollBarsShown (true, false);
+    auto configureResetButton = [this] (ResetIconButton& button,
+                                        const juce::String& tooltip,
+                                        std::function<void()> onReset)
+    {
+        button.setTooltip (tooltip);
+        button.onClick = std::move (onReset);
+        settingsContent.addChildComponent (button);
+    };
+
+    configureResetButton (resetThemeButton, "Reset Theme to default", [this]()
+    {
+        audioProcessor.setThemeId (VloomAudioProcessor::defaultThemeId);
+        syncSettingsFromProcessor();
+    });
+    configureResetButton (resetQuantizeWindowButton, "Reset Quantize Window to default", [this]()
+    {
+        audioProcessor.setQuantizeWindowMs (VloomAudioProcessor::defaultQuantizeWindowMs);
+        syncSettingsFromProcessor();
+    });
+    configureResetButton (resetArpeggioThresholdButton, "Reset Arpeggio Window to default", [this]()
+    {
+        audioProcessor.setArpeggioThresholdMs (VloomAudioProcessor::defaultArpeggioThresholdMs);
+        syncSettingsFromProcessor();
+    });
+    configureResetButton (resetLayoutModeButton, "Reset Layout Mode to default", [this]()
+    {
+        audioProcessor.setLayoutMode (VloomAudioProcessor::defaultLayoutMode);
+        syncSettingsFromProcessor();
+        repaint();
+    });
+    configureResetButton (resetHistorySizeButton, "Reset History Generations to default", [this]()
+    {
+        audioProcessor.setMaxHistorySize (VloomAudioProcessor::defaultMaxHistorySize);
+        syncSettingsFromProcessor();
+        repaint();
+    });
+
+    auto configureToggleResetButton = [&] (ResetIconButton& button,
+                                             const juce::String& tooltip,
+                                             auto setter,
+                                             bool defaultValue)
+    {
+        configureResetButton (button, tooltip, [this, setter, defaultValue]()
+        {
+            (audioProcessor.*setter) (defaultValue);
+            syncSettingsFromProcessor();
+            repaint();
+        });
+    };
+
+    configureToggleResetButton (resetShowIntervalSurfacesButton,
+                                "Reset Interval Ribbons to default",
+                                &VloomAudioProcessor::setShowIntervalSurfaces,
+                                VloomAudioProcessor::defaultShowIntervalSurfaces);
+    configureToggleResetButton (resetShowVoiceLeadingButton,
+                                "Reset Voice Leading Lines to default",
+                                &VloomAudioProcessor::setShowVoiceLeading,
+                                VloomAudioProcessor::defaultShowVoiceLeading);
+    configureToggleResetButton (resetShowPastChordsButton,
+                                "Reset Past Chord Tunnel to default",
+                                &VloomAudioProcessor::setShowPastChords,
+                                VloomAudioProcessor::defaultShowPastChords);
+    configureToggleResetButton (resetShowGuidesButton,
+                                "Reset Background Guides to default",
+                                &VloomAudioProcessor::setShowGuides,
+                                VloomAudioProcessor::defaultShowGuides);
+    configureToggleResetButton (resetShowNoteNamesButton,
+                                "Reset Note Name Labels to default",
+                                &VloomAudioProcessor::setShowNoteNames,
+                                VloomAudioProcessor::defaultShowNoteNames);
+    configureToggleResetButton (resetAutoExposureButton,
+                                "Reset Auto Exposure to default",
+                                &VloomAudioProcessor::setEnableAutoExposure,
+                                VloomAudioProcessor::defaultEnableAutoExposure);
+    configureResetButton (resetClearTriggerNumberButton, "Reset Clear Trigger CC to default", [this]()
+    {
+        audioProcessor.setClearMidiTriggerNumber (VloomAudioProcessor::defaultClearMidiTriggerNumber);
+        syncSettingsFromProcessor();
+    });
+
     settingsViewport.setScrollBarThickness (5);
     addChildComponent (settingsViewport);
-    resetSettingsButton.onClick = [this]()
-    {
-        audioProcessor.resetSettingsToDefaults();
-        syncSettingsFromProcessor();
-    };
-    addChildComponent (resetSettingsButton);
 
     syncSettingsFromProcessor();
+    lastHandledClearTriggerCount = audioProcessor.getClearTriggerCount();
 
     // 起動時にバックグラウンドでサイレントに最新リリースを確認
     updateChecker.startCheck (false);
@@ -195,6 +397,10 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
 VloomAudioProcessorEditor::~VloomAudioProcessorEditor()
 {
     stopTimer();
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    chordDetector.setDebugLogger (nullptr);
+    debugLogFileChooser.reset();
+#endif
     settingsViewport.setViewedComponent (nullptr, false);
     setLookAndFeel (nullptr);
 }
@@ -231,13 +437,32 @@ void VloomAudioProcessorEditor::timerCallback()
             noteAttackImpulse[i] = 0.0f;
     }
 
+    // FIFO 溢れ時のフォールバッククリア要求を確認
+    const uint32_t currentClearCount = audioProcessor.getClearTriggerCount();
+    if (currentClearCount != lastHandledClearTriggerCount)
+    {
+        lastHandledClearTriggerCount = currentClearCount;
+        clearDisplay();
+    }
+
     // ロックフリーFIFOから未読イベントを取り出してコード境界判定エンジンへ渡す
     audioProcessor.popMidiEvents ([this, currentTimeMs] (const QueuedMidiEvent& event)
     {
-        chordDetector.processMidiEvent (event, currentTimeMs);
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        debugMidiLogger.logMidiEvent (event, currentTimeMs);
+#endif
+        if (event.type == QueuedMidiEvent::Type::clearDisplay)
+            clearDisplay();
+        else
+            chordDetector.processMidiEvent (event, currentTimeMs);
     });
 
     chordDetector.update (currentTimeMs);
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    if (settingsModalAlpha > 0.01f)
+        refreshDebugLogStats();
+#endif
 
     // 各ピッチクラスの発音開始エッジ（false -> true）を検出して打鍵インパルスを立てる（高速再打鍵対応）
     int soundingCount = 0;
@@ -345,7 +570,8 @@ void VloomAudioProcessorEditor::paint (juce::Graphics& g)
     // カメラ明順応（自動露出遅延）エフェクト（UIボタン・ドロワーより下のレイヤーのみに適用）
     drawAutoExposureOverlay (g);
 
-    // 右上の設定アイコン（歯車ボタン）と右端サイドドロワーの描画
+    // 右上のクリアボタン・設定アイコン（歯車ボタン）と右端サイドドロワーの描画
+    drawClearButton (g);
     drawSettingsGearButton (g);
     if (settingsModalAlpha > 0.005f)
     {
@@ -2158,7 +2384,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
     cachedForegroundChord.generation = 0;
     const auto& foregroundChord = cachedForegroundChord;
 
-    // 最前面のリング・ガイドドット・インターバル多角形・構成音ポイントを描画
+    // 最前面のリング・インターバル多角形・構成音ポイントを描画
     drawChordRingAndPolygon (g, foregroundChord, alphaMultiplier, true);
 
     // 最前面（Z=0）の発音中ノート頂点オーラおよび外周12音名ラベルを描画
@@ -2284,29 +2510,13 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
                        ringThickness);
     }
 
-    // 2. 最前面のみ12音位置の控えめなガイドドットを描画
-    if (isForeground && audioProcessor.getShowGuideDots())
-    {
-        const float guideDotRadius = pitchPoint_radius * 0.45f;
-        const float guideDotDiameter = guideDotRadius * 2.0f;
-        for (int i = 0; i < 12; ++i)
-        {
-            if (!chord.hasCircleIndex (i))
-            {
-                const auto p = projection.projectCircleIndex (i, 0.0f, 1.0f);
-                g.setColour (activeTheme.inactiveDot);
-                g.fillEllipse (p.x - guideDotRadius, p.y - guideDotRadius, guideDotDiameter, guideDotDiameter);
-            }
-        }
-    }
-
     if (chord.circleIndices.empty())
         return;
 
     const float defaultLineThickness = projection.getProjectedSize (pitchLine_thickness, z, 0.3f);
     const float ptRadius = projection.getProjectedSize (pitchPoint_radius, z, 0.35f);
 
-    // 3. 構成音間のインターバル線と頂点ポイントを透視投影座標＋空気遠近法で描画
+    // 2. 構成音間のインターバル線と頂点ポイントを透視投影座標＋空気遠近法で描画
     // 安定音程（dist=1..4）は奥へ行くほど霞んで背景に溶け込み、
     // トライトーン（dist=6）や短2度（dist=5）の緊張音程は空気遠近に耐性を持ち霧の奥でも微かに発光し続ける
     for (size_t i = 0; i < chord.circleIndices.size(); ++i)
@@ -2453,13 +2663,18 @@ void VloomAudioProcessorEditor::resized()
     pitchPoint_radius = 0.015f * circleRadius;
     pitchPoint_diameter = 2.0f * pitchPoint_radius;
 
-    // 右上の歯車アイコンボタン領域
-    constexpr float gearBtnSize = 28.0f;
-    constexpr float gearMargin = 10.0f;
-    gearButtonBounds = juce::Rectangle<float> (static_cast<float> (getWidth()) - gearBtnSize - gearMargin,
-                                               gearMargin,
-                                               gearBtnSize,
-                                               gearBtnSize);
+    // 右上のクリアボタン・歯車アイコンボタン領域
+    constexpr float topBtnSize = 28.0f;
+    constexpr float topBtnMargin = 10.0f;
+    constexpr float topBtnGap = 6.0f;
+    gearButtonBounds = juce::Rectangle<float> (static_cast<float> (getWidth()) - topBtnSize - topBtnMargin,
+                                               topBtnMargin,
+                                               topBtnSize,
+                                               topBtnSize);
+    clearButtonBounds = juce::Rectangle<float> (gearButtonBounds.getX() - topBtnGap - topBtnSize,
+                                                topBtnMargin,
+                                                topBtnSize,
+                                                topBtnSize);
 
     updateSettingsModalLayout();
 }
@@ -2503,7 +2718,6 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleToggle (showPastChordsToggle);
     styleToggle (showGuidesToggle);
     styleToggle (showNoteNamesToggle);
-    styleToggle (showGuideDotsToggle);
     styleToggle (autoExposureToggle);
 
     auto styleComboBox = [&] (juce::ComboBox& box)
@@ -2518,6 +2732,15 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
 
     styleComboBox (themeComboBox);
     styleComboBox (layoutModeComboBox);
+
+    clearTriggerNumberEditor.setColour (juce::TextEditor::backgroundColourId, textBoxBg);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::textColourId, activeTheme.textPrimary);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::outlineColourId, textBoxLine);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::focusedOutlineColourId, activeTheme.accent);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::highlightColourId, activeTheme.accent.withAlpha (0.28f));
+    clearTriggerNumberEditor.setColour (juce::TextEditor::highlightedTextColourId, activeTheme.textPrimary);
+    clearTriggerNumberEditor.applyColourToAllText (activeTheme.textPrimary, true);
+    clearTriggerNumberEditor.setTextToShowWhenEmpty ("Off", activeTheme.textSecondary.withAlpha (0.70f));
 
     themeLookAndFeel.setColour (juce::PopupMenu::backgroundColourId, activeTheme.drawerBackground);
     themeLookAndFeel.setColour (juce::PopupMenu::textColourId, activeTheme.textPrimary);
@@ -2539,10 +2762,39 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     openReleaseButton.setColour (juce::TextButton::textColourOffId, releaseTextColour);
     openReleaseButton.setColour (juce::TextButton::textColourOnId, releaseTextColour);
 
-    resetSettingsButton.setColour (juce::TextButton::buttonColourId, buttonBg);
-    resetSettingsButton.setColour (juce::TextButton::buttonOnColourId, activeTheme.drawerBorder);
-    resetSettingsButton.setColour (juce::TextButton::textColourOffId, controlText);
-    resetSettingsButton.setColour (juce::TextButton::textColourOnId, activeTheme.textPrimary);
+    auto styleResetButton = [this] (ResetIconButton& button)
+    {
+        button.setPalette (activeTheme);
+    };
+
+    styleResetButton (resetThemeButton);
+    styleResetButton (resetQuantizeWindowButton);
+    styleResetButton (resetArpeggioThresholdButton);
+    styleResetButton (resetLayoutModeButton);
+    styleResetButton (resetHistorySizeButton);
+    styleResetButton (resetShowIntervalSurfacesButton);
+    styleResetButton (resetShowVoiceLeadingButton);
+    styleResetButton (resetShowPastChordsButton);
+    styleResetButton (resetShowGuidesButton);
+    styleResetButton (resetShowNoteNamesButton);
+    styleResetButton (resetAutoExposureButton);
+    styleResetButton (resetClearTriggerNumberButton);
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    auto styleDebugButton = [&] (juce::TextButton& btn)
+    {
+        btn.setColour (juce::TextButton::buttonColourId, buttonBg);
+        btn.setColour (juce::TextButton::buttonOnColourId, activeTheme.drawerBorder);
+        btn.setColour (juce::TextButton::textColourOffId, controlText);
+        btn.setColour (juce::TextButton::textColourOnId, activeTheme.textPrimary);
+    };
+    styleDebugButton (debugCopyLogButton);
+    styleDebugButton (debugExportLogButton);
+    styleDebugButton (debugClearLogButton);
+    styleToggle (debugConsoleToggle);
+    debugLogCountLabel.setColour (juce::Label::textColourId, activeTheme.textSecondary);
+    debugStatusLabel.setColour (juce::Label::textColourId, activeTheme.textSecondary);
+#endif
 
     updatePresetSelectionUI();
     updateUpdateStatusAppearance();
@@ -2575,11 +2827,16 @@ void VloomAudioProcessorEditor::syncSettingsFromProcessor()
     showPastChordsToggle.setToggleState (audioProcessor.getShowPastChords(), juce::dontSendNotification);
     showGuidesToggle.setToggleState (audioProcessor.getShowGuides(), juce::dontSendNotification);
     showNoteNamesToggle.setToggleState (audioProcessor.getShowNoteNames(), juce::dontSendNotification);
-    showGuideDotsToggle.setToggleState (audioProcessor.getShowGuideDots(), juce::dontSendNotification);
     autoExposureToggle.setToggleState (audioProcessor.getEnableAutoExposure(), juce::dontSendNotification);
 
+    const int clearNumber = audioProcessor.getClearMidiTriggerNumber();
+    if (! clearTriggerNumberEditor.hasKeyboardFocus (true))
+        clearTriggerNumberEditor.setText (clearNumber >= 0 ? juce::String (clearNumber) : juce::String(), juce::dontSendNotification);
+
     updatePresetSelectionUI();
+    updateResetButtonVisibilities();
     lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
+    updateSettingsModalLayout();
 }
 
 void VloomAudioProcessorEditor::updatePresetSelectionUI()
@@ -2626,7 +2883,7 @@ void VloomAudioProcessorEditor::updatePresetSelectionUI()
 namespace
 {
     constexpr int kSettingsScrollBarGutter        = 6; // 5px スクロールバー + 1px 余白を常に確保し、スクロール有無による横幅ズレを防止
-    constexpr int kSettingsLeftPad                = 14;
+    constexpr int kSettingsLeftPad                = 12;
     constexpr int kSettingsRightPad               = 8; // kSettingsScrollBarGutter(6) + 8 = 14 でヘッダー/フッターと左右対称
     constexpr int kSettingsContentTopPad          = 6;
     constexpr int kSettingsSliderRowStep          = 44;
@@ -2643,6 +2900,9 @@ namespace
     constexpr int kSettingsLayersToggleGap        = 6;
     constexpr int kSettingsToggleH                = 20;
     constexpr int kSettingsToggleStep             = 23;
+    constexpr int kSettingsResetBtnW              = 18;
+    constexpr int kSettingsResetBtnH              = 18;
+    constexpr int kSettingsResetBtnGap            = 4;
     constexpr int kSettingsContentBottomPad       = 8;
 
     constexpr int kSettingsPresetsSectionTop      = kSettingsContentTopPad + kSettingsSliderRowStep * 3 + kSettingsPresetsSectionGap; // 148
@@ -2656,6 +2916,14 @@ namespace
     constexpr int kSettingsDetailsHistoryTop      = kSettingsDetailsLayoutTop + kSettingsSliderRowStep; // 316
     constexpr int kSettingsToggleTop              = kSettingsDetailsHistoryTop + kSettingsSliderRowStep + 4; // 364
 
+    constexpr int kSettingsMidiClearSectionGap    = 10;
+    constexpr int kSettingsMidiClearHeaderTopGap  = 4;
+    constexpr int kSettingsMidiClearHeaderH       = 16;
+    constexpr int kSettingsMidiClearCtrlTopGap    = 4;
+    constexpr int kSettingsMidiClearRowH          = 22;
+    constexpr int kSettingsMidiClearCcLabelW      = 24;
+    constexpr int kSettingsMidiClearCcBoxW        = 64;
+
     constexpr int kSettingsUpdatesSectionGap      = 10;
     constexpr int kSettingsUpdatesHeaderTopGap    = 4;
     constexpr int kSettingsUpdatesHeaderH         = 16;
@@ -2664,14 +2932,72 @@ namespace
     constexpr int kSettingsUpdatesItemGap         = 6;
     constexpr int kSettingsUpdatesStatusH         = 16;
     constexpr int kSettingsUpdatesOpenBtnH        = 24;
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    constexpr int kSettingsDebugSectionGap        = 10;
+    constexpr int kSettingsDebugHeaderTopGap      = 4;
+    constexpr int kSettingsDebugHeaderH           = 16;
+    constexpr int kSettingsDebugBtnTopGap         = 4;
+    constexpr int kSettingsDebugBtnH              = 22;
+    constexpr int kSettingsDebugBtnGap            = 5;
+    constexpr int kSettingsDebugToggleTopGap      = 4;
+    constexpr int kSettingsDebugToggleH           = 20;
+    constexpr int kSettingsDebugStatusTopGap      = 2;
+    constexpr int kSettingsDebugStatusH           = 14;
+#endif
+}
+
+int VloomAudioProcessorEditor::SettingsContentComponent::getMidiClearSectionTop() const noexcept
+{
+    return expanded
+        ? (kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsMidiClearSectionGap)
+        : (kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsMidiClearSectionGap);
 }
 
 int VloomAudioProcessorEditor::SettingsContentComponent::getUpdatesSectionTop() const noexcept
 {
-    return expanded
-        ? (kSettingsToggleTop + kSettingsToggleStep * 6 + kSettingsToggleH + kSettingsUpdatesSectionGap)
-        : (kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsUpdatesSectionGap);
+    const int midiClearBottom = getMidiClearSectionTop() + kSettingsMidiClearHeaderTopGap + kSettingsMidiClearHeaderH
+                              + kSettingsMidiClearCtrlTopGap + kSettingsMidiClearRowH;
+    return midiClearBottom + kSettingsUpdatesSectionGap;
 }
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+void VloomAudioProcessorEditor::SettingsContentComponent::setDebugSectionTop (int y) noexcept
+{
+    if (debugSectionTop != y)
+    {
+        debugSectionTop = y;
+        repaint();
+    }
+}
+
+void VloomAudioProcessorEditor::refreshDebugLogStats()
+{
+    const uint64_t currentRev = debugMidiLogger.getRevision();
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const bool feedbackExpired = debugFeedbackMessage.isNotEmpty() && (nowMs - lastDebugFeedbackTimeMs > 3000.0);
+
+    if (currentRev == lastDebugLogRevision && ! feedbackExpired)
+        return;
+
+    if (feedbackExpired)
+        debugFeedbackMessage.clear();
+
+    lastDebugLogRevision = currentRev;
+    const size_t count = debugMidiLogger.getEntryCount();
+    const uint64_t dropped = debugMidiLogger.getDroppedCount();
+
+    juce::String countText = juce::String (static_cast<int> (count)) + " / " + juce::String (static_cast<int> (DebugMidiLogger::kMaxEntries));
+    if (dropped > 0)
+        countText << " (+" << juce::String (static_cast<juce::int64> (dropped)) << ")";
+    debugLogCountLabel.setText (countText, juce::dontSendNotification);
+
+    if (debugFeedbackMessage.isNotEmpty())
+        debugStatusLabel.setText (debugFeedbackMessage, juce::dontSendNotification);
+    else
+        debugStatusLabel.setText ("MIDI + chord ring buffer", juce::dontSendNotification);
+}
+#endif
 
 void VloomAudioProcessorEditor::refreshUpdateCheckerState()
 {
@@ -2781,18 +3107,21 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
     const juce::Colour labelColour   = Theme::getControlTextColour (palette);
     const juce::Colour dividerColour = Theme::getDividerColour (palette);
 
+    const float controlX = contentX + static_cast<float> (kSettingsResetBtnW + kSettingsResetBtnGap);
+    const float labelW = juce::jmax (0.0f, contentW - static_cast<float> (kSettingsResetBtnW + kSettingsResetBtnGap));
+
     g.setFont (juce::FontOptions (11.0f));
     g.setColour (labelColour);
     g.drawText ("Theme",
-                juce::Rectangle<float> (contentX, baseTop, contentW, 16.0f),
+                juce::Rectangle<float> (controlX, baseTop, labelW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     g.drawText ("Quantize Window",
-                juce::Rectangle<float> (contentX, baseTop + rowStep, contentW, 16.0f),
+                juce::Rectangle<float> (controlX, baseTop + rowStep, labelW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     g.drawText ("Arpeggio Window",
-                juce::Rectangle<float> (contentX, baseTop + rowStep * 2.0f, contentW, 16.0f),
+                juce::Rectangle<float> (controlX, baseTop + rowStep * 2.0f, labelW, 16.0f),
                 juce::Justification::centredLeft, false);
 
     // プリセットセクション区切り線 ＆ 見出し（右端に現在のプリセット名または Custom を表示）
@@ -2860,13 +3189,40 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
         g.setFont (juce::FontOptions (11.0f));
         g.setColour (labelColour);
         g.drawText ("Layout Mode",
-                    juce::Rectangle<float> (contentX, static_cast<float> (kSettingsDetailsLayoutTop), contentW, 16.0f),
+                    juce::Rectangle<float> (controlX, static_cast<float> (kSettingsDetailsLayoutTop), labelW, 16.0f),
                     juce::Justification::centredLeft, false);
 
         g.drawText ("History Generations",
-                    juce::Rectangle<float> (contentX, static_cast<float> (kSettingsDetailsHistoryTop), contentW, 16.0f),
+                    juce::Rectangle<float> (controlX, static_cast<float> (kSettingsDetailsHistoryTop), labelW, 16.0f),
                     juce::Justification::centredLeft, false);
     }
+
+    // セクション区切り線 ＆ 表示クリア用 MIDI トリガー設定セクション
+    const float midiClearSectionTop = static_cast<float> (getMidiClearSectionTop());
+    g.setColour (dividerColour.withAlpha (0.8f));
+    g.drawHorizontalLine (static_cast<int> (midiClearSectionTop),
+                          12.0f,
+                          static_cast<float> (getWidth()) - 6.0f);
+
+    g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    g.setColour (palette.textSecondary);
+    g.drawText ("CLEAR TRIGGER",
+                juce::Rectangle<float> (contentX,
+                                        midiClearSectionTop + static_cast<float> (kSettingsMidiClearHeaderTopGap),
+                                        contentW,
+                                        static_cast<float> (kSettingsMidiClearHeaderH)),
+                juce::Justification::centredLeft, false);
+
+    const float midiClearRowTop = midiClearSectionTop
+        + static_cast<float> (kSettingsMidiClearHeaderTopGap + kSettingsMidiClearHeaderH + kSettingsMidiClearCtrlTopGap);
+    g.setFont (juce::FontOptions (11.5f));
+    g.setColour (labelColour);
+    g.drawText ("CC",
+                juce::Rectangle<float> (controlX,
+                                        midiClearRowTop,
+                                        static_cast<float> (kSettingsMidiClearCcLabelW),
+                                        static_cast<float> (kSettingsMidiClearRowH)),
+                juce::Justification::centredLeft, false);
 
     // セクション区切り線 ＆ アップデート確認セクション見出し
     const float updatesSectionTop = static_cast<float> (getUpdatesSectionTop());
@@ -2883,6 +3239,26 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
                                         contentW,
                                         static_cast<float> (kSettingsUpdatesHeaderH)),
                 juce::Justification::centredLeft, false);
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    if (debugSectionTop > 0)
+    {
+        const float debugTop = static_cast<float> (debugSectionTop);
+        g.setColour (dividerColour.withAlpha (0.8f));
+        g.drawHorizontalLine (debugSectionTop,
+                              12.0f,
+                              static_cast<float> (getWidth()) - 6.0f);
+
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.setColour (palette.textSecondary);
+        g.drawText ("DEBUG",
+                    juce::Rectangle<float> (contentX,
+                                            debugTop + static_cast<float> (kSettingsDebugHeaderTopGap),
+                                            contentW * 0.45f,
+                                            static_cast<float> (kSettingsDebugHeaderH)),
+                    juce::Justification::centredLeft, false);
+    }
+#endif
 }
 
 void VloomAudioProcessorEditor::SettingsContentComponent::mouseMove (const juce::MouseEvent& event)
@@ -2914,6 +3290,95 @@ void VloomAudioProcessorEditor::SettingsContentComponent::mouseDown (const juce:
         onToggleDisplayLayers();
 }
 
+VloomAudioProcessorEditor::ResetIconButton::ResetIconButton (const juce::String& name)
+    : juce::Button (name)
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void VloomAudioProcessorEditor::ResetIconButton::setPalette (const Theme::Palette& newPalette)
+{
+    palette = newPalette;
+    repaint();
+}
+
+void VloomAudioProcessorEditor::ResetIconButton::paintButton (juce::Graphics& g,
+                                                                bool shouldDrawButtonAsHighlighted,
+                                                                bool shouldDrawButtonAsDown)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    if (shouldDrawButtonAsDown)
+    {
+        g.setColour (palette.accent.withAlpha (palette.isLight ? 0.24f : 0.28f));
+        g.fillRoundedRectangle (bounds, 4.0f);
+    }
+    else if (shouldDrawButtonAsHighlighted)
+    {
+        g.setColour (palette.textPrimary.withAlpha (palette.isLight ? 0.10f : 0.12f));
+        g.fillRoundedRectangle (bounds, 4.0f);
+    }
+
+    const juce::Colour iconColour = (shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown)
+        ? (palette.isLight ? palette.accent.darker (0.25f) : palette.accent)
+        : palette.textSecondary.interpolatedWith (Theme::getControlTextColour (palette), 0.35f);
+    g.setColour (iconColour);
+
+    const float cx = bounds.getCentreX();
+    const float cy = bounds.getCentreY();
+    const float r  = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.28f;
+    const float strokeThickness = juce::jmax (1.25f, r * 0.30f);
+
+    // 反時計回りの丸戻り矢印（↺）をベクター描画
+    const float startAngle = -0.35f * juce::MathConstants<float>::pi;
+    const float endAngle   =  1.22f * juce::MathConstants<float>::pi;
+
+    juce::Path arrowPath;
+    arrowPath.addCentredArc (cx, cy, r, r, 0.0f, startAngle, endAngle, true);
+
+    const float tipX = cx + r * std::sin (startAngle);
+    const float tipY = cy - r * std::cos (startAngle);
+    // 始点（反時計回り先端）から弧に沿って時計回りへ戻る接線方向 (+cos, +sin) を基準に矢じりの2辺を描く
+    const float backX = std::cos (startAngle);
+    const float backY = std::sin (startAngle);
+    const float arrowLen = r * 0.62f;
+    const float wingAngle = juce::degreesToRadians (42.0f);
+    const float cosW = std::cos (wingAngle);
+    const float sinW = std::sin (wingAngle);
+
+    const float wing1X = tipX + arrowLen * (backX * cosW - backY * sinW);
+    const float wing1Y = tipY + arrowLen * (backX * sinW + backY * cosW);
+    const float wing2X = tipX + arrowLen * (backX * cosW + backY * sinW);
+    const float wing2Y = tipY + arrowLen * (-backX * sinW + backY * cosW);
+
+    arrowPath.startNewSubPath (wing1X, wing1Y);
+    arrowPath.lineTo (tipX, tipY);
+    arrowPath.lineTo (wing2X, wing2Y);
+
+    g.strokePath (arrowPath,
+                  juce::PathStrokeType (strokeThickness,
+                                        juce::PathStrokeType::curved,
+                                        juce::PathStrokeType::rounded));
+}
+
+void VloomAudioProcessorEditor::updateResetButtonVisibilities()
+{
+    const bool showDetails = settingsContent.isExpanded();
+
+    resetThemeButton.setVisible (audioProcessor.getThemeId() != VloomAudioProcessor::defaultThemeId);
+    resetQuantizeWindowButton.setVisible (std::abs (audioProcessor.getQuantizeWindowMs() - VloomAudioProcessor::defaultQuantizeWindowMs) > 0.001);
+    resetArpeggioThresholdButton.setVisible (std::abs (audioProcessor.getArpeggioThresholdMs() - VloomAudioProcessor::defaultArpeggioThresholdMs) > 0.001);
+
+    resetLayoutModeButton.setVisible (showDetails && audioProcessor.getLayoutMode() != VloomAudioProcessor::defaultLayoutMode);
+    resetHistorySizeButton.setVisible (showDetails && audioProcessor.getMaxHistorySize() != VloomAudioProcessor::defaultMaxHistorySize);
+    resetShowIntervalSurfacesButton.setVisible (showDetails && audioProcessor.getShowIntervalSurfaces() != VloomAudioProcessor::defaultShowIntervalSurfaces);
+    resetShowVoiceLeadingButton.setVisible (showDetails && audioProcessor.getShowVoiceLeading() != VloomAudioProcessor::defaultShowVoiceLeading);
+    resetShowPastChordsButton.setVisible (showDetails && audioProcessor.getShowPastChords() != VloomAudioProcessor::defaultShowPastChords);
+    resetShowGuidesButton.setVisible (showDetails && audioProcessor.getShowGuides() != VloomAudioProcessor::defaultShowGuides);
+    resetShowNoteNamesButton.setVisible (showDetails && audioProcessor.getShowNoteNames() != VloomAudioProcessor::defaultShowNoteNames);
+    resetAutoExposureButton.setVisible (showDetails && audioProcessor.getEnableAutoExposure() != VloomAudioProcessor::defaultEnableAutoExposure);
+    resetClearTriggerNumberButton.setVisible (audioProcessor.getClearMidiTriggerNumber() != VloomAudioProcessor::defaultClearMidiTriggerNumber);
+}
+
 void VloomAudioProcessorEditor::setSettingsModalOpen (bool shouldOpen)
 {
     if (isSettingsModalOpen == shouldOpen)
@@ -2921,7 +3386,14 @@ void VloomAudioProcessorEditor::setSettingsModalOpen (bool shouldOpen)
 
     isSettingsModalOpen = shouldOpen;
     if (isSettingsModalOpen)
+    {
+        isClearButtonHovered = false;
+        isGearButtonHovered = false;
         syncSettingsFromProcessor();
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        refreshDebugLogStats();
+#endif
+    }
 
     updateSettingsModalLayout();
     repaint();
@@ -2932,8 +3404,8 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
     const float w = static_cast<float> (getWidth());
     const float h = static_cast<float> (getHeight());
 
-    // 右端からスライドインするスリムなサイドドロワー（インスペクターパネル）
-    const float drawerW = juce::jlimit (200.0f, 250.0f, w * 0.48f);
+    // 右端からスライドインするサイドドロワー（左側の個別リセットアイコン列を含めてゆとりのある幅を確保）
+    const float drawerW = juce::jlimit (240.0f, 290.0f, w * 0.52f);
     const float slideOffsetX = (1.0f - settingsModalAlpha) * drawerW;
 
     modalCardBounds = juce::Rectangle<float> (w - drawerW + slideOffsetX,
@@ -2948,26 +3420,17 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
 
     const bool showControls = (settingsModalAlpha > 0.05f);
     settingsViewport.setVisible (showControls);
-    resetSettingsButton.setVisible (showControls);
-
     settingsViewport.setInterceptsMouseClicks (isSettingsModalOpen, isSettingsModalOpen);
-    resetSettingsButton.setInterceptsMouseClicks (isSettingsModalOpen, isSettingsModalOpen);
 
     if (showControls)
     {
         settingsViewport.setAlpha (settingsModalAlpha);
-        resetSettingsButton.setAlpha (settingsModalAlpha);
-
-        const int resetBtnH = 24;
-        const int resetBtnY = static_cast<int> (std::round (modalCardBounds.getBottom() - 74.0f));
-        const int btnX = static_cast<int> (std::round (modalCardBounds.getX() + 14.0f));
-        const int btnW = static_cast<int> (std::round (modalCardBounds.getWidth() - 28.0f));
-        resetSettingsButton.setBounds (btnX, resetBtnY, btnW, resetBtnH);
 
         const int vpX = static_cast<int> (std::round (modalCardBounds.getX()));
         const int vpY = static_cast<int> (std::round (modalCardBounds.getY() + 45.0f));
         const int vpW = static_cast<int> (std::round (modalCardBounds.getWidth()));
-        const int vpH = juce::jmax (0, resetBtnY - 6 - vpY);
+        const int footerLineY = static_cast<int> (std::round (modalCardBounds.getBottom() - 44.0f));
+        const int vpH = juce::jmax (0, footerLineY - 2 - vpY);
         settingsViewport.setBounds (vpX, vpY, vpW, vpH);
 
         const bool showDetails = settingsContent.isExpanded();
@@ -2979,19 +3442,36 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
         showPastChordsToggle.setVisible (showDetails);
         showGuidesToggle.setVisible (showDetails);
         showNoteNamesToggle.setVisible (showDetails);
-        showGuideDotsToggle.setVisible (showDetails);
         autoExposureToggle.setVisible (showDetails);
+        updateResetButtonVisibilities();
+
+        clearTriggerNumberEditor.setVisible (true);
 
         const bool showOpenReleaseBtn = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
         openReleaseButton.setVisible (showOpenReleaseBtn);
+
+        const int midiClearSectionTop = settingsContent.getMidiClearSectionTop();
+        const int midiClearRowY = midiClearSectionTop + kSettingsMidiClearHeaderTopGap
+                                + kSettingsMidiClearHeaderH + kSettingsMidiClearCtrlTopGap;
 
         const int updatesSectionTop = settingsContent.getUpdatesSectionTop();
         const int updatesBtnY = updatesSectionTop + kSettingsUpdatesHeaderTopGap + kSettingsUpdatesHeaderH + kSettingsUpdatesBtnTopGap;
         const int updatesStatusY = updatesBtnY + kSettingsUpdatesBtnH + kSettingsUpdatesItemGap;
         const int openReleaseBtnY = updatesStatusY + kSettingsUpdatesStatusH + kSettingsUpdatesItemGap;
-        const int contentHeight = showOpenReleaseBtn
-            ? (openReleaseBtnY + kSettingsUpdatesOpenBtnH + kSettingsContentBottomPad)
-            : (updatesStatusY + kSettingsUpdatesStatusH + kSettingsContentBottomPad);
+        const int updatesSectionBottom = showOpenReleaseBtn
+            ? (openReleaseBtnY + kSettingsUpdatesOpenBtnH)
+            : (updatesStatusY + kSettingsUpdatesStatusH);
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        const int debugSectionTop = updatesSectionBottom + kSettingsDebugSectionGap;
+        const int debugHeaderY = debugSectionTop + kSettingsDebugHeaderTopGap;
+        const int debugBtnY = debugHeaderY + kSettingsDebugHeaderH + kSettingsDebugBtnTopGap;
+        const int debugToggleY = debugBtnY + kSettingsDebugBtnH + kSettingsDebugToggleTopGap;
+        const int debugStatusY = debugToggleY + kSettingsDebugToggleH + kSettingsDebugStatusTopGap;
+        const int contentHeight = debugStatusY + kSettingsDebugStatusH + kSettingsContentBottomPad;
+        settingsContent.setDebugSectionTop (debugSectionTop);
+#else
+        const int contentHeight = updatesSectionBottom + kSettingsContentBottomPad;
+#endif
         const int innerW = juce::jmax (1, vpW - kSettingsScrollBarGutter);
 
         if (settingsContent.getWidth() != innerW || settingsContent.getHeight() != contentHeight)
@@ -3000,10 +3480,19 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
 
             const int contentX = kSettingsLeftPad;
             const int contentW = juce::jmax (1, innerW - kSettingsLeftPad - kSettingsRightPad);
+            const int resetBtnX = contentX;
+            const int controlX = contentX + kSettingsResetBtnW + kSettingsResetBtnGap;
+            const int controlW = juce::jmax (1, contentW - kSettingsResetBtnW - kSettingsResetBtnGap);
+            const int controlResetOffsetY = (22 - kSettingsResetBtnH) / 2;
+            const int toggleResetOffsetY = (kSettingsToggleH - kSettingsResetBtnH) / 2;
 
-            themeComboBox.setBounds (contentX, kSettingsContentTopPad + 16, contentW, 22);
-            quantizeWindowSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep + 16, contentW, 22);
-            arpeggioThresholdSlider.setBounds (contentX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16, contentW, 22);
+            themeComboBox.setBounds (controlX, kSettingsContentTopPad + 16, controlW, 22);
+            quantizeWindowSlider.setBounds (controlX, kSettingsContentTopPad + kSettingsSliderRowStep + 16, controlW, 22);
+            arpeggioThresholdSlider.setBounds (controlX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16, controlW, 22);
+
+            resetThemeButton.setBounds (resetBtnX, kSettingsContentTopPad + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+            resetQuantizeWindowButton.setBounds (resetBtnX, kSettingsContentTopPad + kSettingsSliderRowStep + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+            resetArpeggioThresholdButton.setBounds (resetBtnX, kSettingsContentTopPad + kSettingsSliderRowStep * 2 + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
 
             const int presetBtnW = juce::jmax (1, (contentW - kSettingsPresetGridColGap) / 2);
             const int presetRightBtnW = juce::jmax (1, contentW - presetBtnW - kSettingsPresetGridColGap);
@@ -3019,22 +3508,133 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
 
             if (showDetails)
             {
-                layoutModeComboBox.setBounds (contentX, kSettingsDetailsLayoutTop + 16, contentW, 22);
-                historySizeSlider.setBounds (contentX, kSettingsDetailsHistoryTop + 16, contentW, 22);
-                showIntervalSurfacesToggle.setBounds (contentX, kSettingsToggleTop, contentW, kSettingsToggleH);
-                showVoiceLeadingToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep, contentW, kSettingsToggleH);
-                showPastChordsToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 2, contentW, kSettingsToggleH);
-                showGuidesToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 3, contentW, kSettingsToggleH);
-                showNoteNamesToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 4, contentW, kSettingsToggleH);
-                showGuideDotsToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 5, contentW, kSettingsToggleH);
-                autoExposureToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 6, contentW, kSettingsToggleH);
+                layoutModeComboBox.setBounds (controlX, kSettingsDetailsLayoutTop + 16, controlW, 22);
+                historySizeSlider.setBounds (controlX, kSettingsDetailsHistoryTop + 16, controlW, 22);
+
+                resetLayoutModeButton.setBounds (resetBtnX, kSettingsDetailsLayoutTop + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+                resetHistorySizeButton.setBounds (resetBtnX, kSettingsDetailsHistoryTop + 16 + controlResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+
+                auto placeToggleRow = [&] (juce::ToggleButton& toggle, ResetIconButton& resetBtn, int rowIdx)
+                {
+                    const int rowY = kSettingsToggleTop + kSettingsToggleStep * rowIdx;
+                    resetBtn.setBounds (resetBtnX, rowY + toggleResetOffsetY, kSettingsResetBtnW, kSettingsResetBtnH);
+                    toggle.setBounds (controlX, rowY, controlW, kSettingsToggleH);
+                };
+
+                placeToggleRow (showIntervalSurfacesToggle, resetShowIntervalSurfacesButton, 0);
+                placeToggleRow (showVoiceLeadingToggle, resetShowVoiceLeadingButton, 1);
+                placeToggleRow (showPastChordsToggle, resetShowPastChordsButton, 2);
+                placeToggleRow (showGuidesToggle, resetShowGuidesButton, 3);
+                placeToggleRow (showNoteNamesToggle, resetShowNoteNamesButton, 4);
+                placeToggleRow (autoExposureToggle, resetAutoExposureButton, 5);
             }
+
+            resetClearTriggerNumberButton.setBounds (resetBtnX, midiClearRowY + (kSettingsMidiClearRowH - kSettingsResetBtnH) / 2, kSettingsResetBtnW, kSettingsResetBtnH);
+            const int ccBoxW = juce::jmin (kSettingsMidiClearCcBoxW, juce::jmax (1, controlW - kSettingsMidiClearCcLabelW));
+            clearTriggerNumberEditor.setBounds (controlX + kSettingsMidiClearCcLabelW, midiClearRowY, ccBoxW, kSettingsMidiClearRowH);
 
             checkUpdatesButton.setBounds (contentX, updatesBtnY, contentW, kSettingsUpdatesBtnH);
             updateStatusLabel.setBounds (contentX, updatesStatusY, contentW, kSettingsUpdatesStatusH);
             if (showOpenReleaseBtn)
                 openReleaseButton.setBounds (contentX, openReleaseBtnY, contentW, kSettingsUpdatesOpenBtnH);
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+            const int countLabelW = juce::jmax (1, contentW - 52);
+            debugLogCountLabel.setBounds (contentX + 52, debugHeaderY, countLabelW, kSettingsDebugHeaderH);
+
+            const int dbgBtnW = juce::jmax (1, (contentW - kSettingsDebugBtnGap * 2) / 3);
+            const int dbgLastBtnW = juce::jmax (1, contentW - (dbgBtnW + kSettingsDebugBtnGap) * 2);
+            debugCopyLogButton.setBounds (contentX, debugBtnY, dbgBtnW, kSettingsDebugBtnH);
+            debugExportLogButton.setBounds (contentX + dbgBtnW + kSettingsDebugBtnGap, debugBtnY, dbgBtnW, kSettingsDebugBtnH);
+            debugClearLogButton.setBounds (contentX + (dbgBtnW + kSettingsDebugBtnGap) * 2, debugBtnY, dbgLastBtnW, kSettingsDebugBtnH);
+
+            debugConsoleToggle.setBounds (contentX, debugToggleY, contentW, kSettingsDebugToggleH);
+            debugStatusLabel.setBounds (contentX, debugStatusY, contentW, kSettingsDebugStatusH);
+#endif
         }
+    }
+}
+
+void VloomAudioProcessorEditor::clearDisplay()
+{
+    chordHistory.clear();
+    chordDetector.reset();
+    latestTransitionGrowth = 1.0f;
+    surfaceLineTints.clear();
+    cachedForegroundNotes.clear();
+    cachedForegroundChord = ChordEvent();
+    voiceLeadingCache.chordNotesSnapshot.clear();
+    voiceLeadingCache.connections.clear();
+    noteAttackImpulse.fill (0.0f);
+    prevSoundingState.fill (false);
+    chordAttackImpulse = 0.0f;
+    adaptedExposure = 0.0f;
+    exposureBloomLevel = 0.0f;
+    repaint();
+}
+
+void VloomAudioProcessorEditor::drawClearButton (juce::Graphics& g)
+{
+    const float visibilityAlpha = juce::jlimit (0.0f, 1.0f, 1.0f - settingsModalAlpha * 1.4f);
+    if (visibilityAlpha <= 0.01f)
+        return;
+
+    const float bgAlpha = (isClearButtonHovered ? 0.18f : 0.08f) * visibilityAlpha;
+    g.setColour (activeTheme.textPrimary.withAlpha (bgAlpha));
+    g.fillRoundedRectangle (clearButtonBounds, 6.0f);
+
+    if (isClearButtonHovered)
+    {
+        g.setColour (activeTheme.accent.withAlpha (0.35f * visibilityAlpha));
+        g.drawRoundedRectangle (clearButtonBounds, 6.0f, 1.0f);
+    }
+
+    const juce::Colour iconColour = (isClearButtonHovered
+        ? activeTheme.textPrimary
+        : (activeTheme.isLight ? activeTheme.inactiveNote.darker (0.18f) : activeTheme.inactiveNote.brighter (0.25f))).withMultipliedAlpha (visibilityAlpha);
+    g.setColour (iconColour);
+
+    const juce::Point<float> c = clearButtonBounds.getCentre();
+    const float s = clearButtonBounds.getWidth();
+    const float strokeW = juce::jmax (1.35f, s * 0.056f);
+    const juce::PathStrokeType stroke (strokeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
+    // 円環上から中心へ向かう 8 本の等間隔ライン（収束・消去アイコン）
+    juce::Path clearIconPath;
+    constexpr int numSpokes = 8;
+    const float outerRadius = s * 0.305f;
+    const float innerRadius = s * 0.17f;
+    for (int i = 0; i < numSpokes; ++i)
+    {
+        const float angle = juce::MathConstants<float>::twoPi * static_cast<float> (i) / static_cast<float> (numSpokes);
+        const float cosA = std::cos (angle);
+        const float sinA = std::sin (angle);
+        clearIconPath.startNewSubPath (c.x + cosA * outerRadius, c.y + sinA * outerRadius);
+        clearIconPath.lineTo (c.x + cosA * innerRadius, c.y + sinA * innerRadius);
+    }
+
+    g.strokePath (clearIconPath, stroke);
+
+    // ホバー時にテーマ調和の軽量ツールチップを表示
+    if (isClearButtonHovered && visibilityAlpha > 0.5f)
+    {
+        const juce::String tipText = "Clear";
+        const juce::Font tipFont (juce::FontOptions (10.0f));
+        const float tipW = juce::jmax (38.0f, juce::GlyphArrangement::getStringWidth (tipFont, tipText) + 14.0f);
+        const float tipH = 18.0f;
+        const float tipX = juce::jlimit (4.0f,
+                                         static_cast<float> (getWidth()) - tipW - 4.0f,
+                                         clearButtonBounds.getCentreX() - tipW * 0.5f);
+        const float tipY = clearButtonBounds.getBottom() + 5.0f;
+        const juce::Rectangle<float> tipBounds (tipX, tipY, tipW, tipH);
+
+        g.setColour (activeTheme.drawerBackground.withAlpha (0.94f * visibilityAlpha));
+        g.fillRoundedRectangle (tipBounds, 4.0f);
+        g.setColour (activeTheme.drawerBorder.withAlpha (0.90f * visibilityAlpha));
+        g.drawRoundedRectangle (tipBounds, 4.0f, 1.0f);
+        g.setFont (tipFont);
+        g.setColour (activeTheme.textPrimary.withAlpha (visibilityAlpha));
+        g.drawText (tipText, tipBounds, juce::Justification::centred, false);
     }
 }
 
@@ -3218,19 +3818,28 @@ void VloomAudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
         setSettingsModalOpen (true);
         return;
     }
+    else if (clearButtonBounds.contains (pos))
+    {
+        clearDisplay();
+        return;
+    }
 }
 
 void VloomAudioProcessorEditor::mouseMove (const juce::MouseEvent& event)
 {
     const juce::Point<float> pos = event.position;
     const bool newGearHover = !isSettingsModalOpen && gearButtonBounds.contains (pos);
+    const bool newClearHover = !isSettingsModalOpen && clearButtonBounds.contains (pos);
     const bool newCloseHover = isSettingsModalOpen && (modalCloseButtonBounds.contains (pos) || gearButtonBounds.contains (pos));
 
-    if (newGearHover != isGearButtonHovered || newCloseHover != isCloseButtonHovered)
+    if (newGearHover != isGearButtonHovered
+        || newClearHover != isClearButtonHovered
+        || newCloseHover != isCloseButtonHovered)
     {
         isGearButtonHovered = newGearHover;
+        isClearButtonHovered = newClearHover;
         isCloseButtonHovered = newCloseHover;
-        setMouseCursor ((isGearButtonHovered || isCloseButtonHovered)
+        setMouseCursor ((isGearButtonHovered || isClearButtonHovered || isCloseButtonHovered)
                             ? juce::MouseCursor::PointingHandCursor
                             : juce::MouseCursor::NormalCursor);
         repaint();
@@ -3240,9 +3849,10 @@ void VloomAudioProcessorEditor::mouseMove (const juce::MouseEvent& event)
 void VloomAudioProcessorEditor::mouseExit (const juce::MouseEvent& event)
 {
     juce::ignoreUnused (event);
-    if (isGearButtonHovered || isCloseButtonHovered)
+    if (isGearButtonHovered || isClearButtonHovered || isCloseButtonHovered)
     {
         isGearButtonHovered = false;
+        isClearButtonHovered = false;
         isCloseButtonHovered = false;
         setMouseCursor (juce::MouseCursor::NormalCursor);
         repaint();
