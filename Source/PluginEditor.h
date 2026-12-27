@@ -20,6 +20,10 @@
 #include "Theme.h"
 #include "UpdateChecker.h"
 #include "VoiceLeadingSolver.h"
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+#include "DebugMidiLogger.h"
+#include <memory>
+#endif
 #include <array>
 #include <vector>
 #include <map>
@@ -238,7 +242,9 @@ private:
      */
     juce::Colour applyGlowImpulse (juce::Colour base, float impulse) const noexcept;
 
-    // 設定パネル（右上歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
+    // 表示クリア＆設定パネル（右上クリア／歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
+    void clearDisplay();
+    void drawClearButton (juce::Graphics& g);
     void drawSettingsGearButton (juce::Graphics& g);
     void drawSettingsModalOverlay (juce::Graphics& g);
     void updateSettingsModalLayout();
@@ -248,18 +254,24 @@ private:
     void updatePresetSelectionUI();
     void updateResetButtonVisibilities();
     void setSettingsModalOpen (bool shouldOpen);
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    void refreshDebugLogStats();
+#endif
 
     bool isSettingsModalOpen { false };
     bool isGearButtonHovered { false };
+    bool isClearButtonHovered { false };
     bool isCloseButtonHovered { false };
     float settingsModalAlpha { 0.0f };
     uint32_t lastSyncedSettingsRevision { 0 };
+    uint32_t lastHandledClearTriggerCount { 0 };
 
     // GitHub Releases 連携による非同期アップデート確認
     UpdateChecker updateChecker { ProjectInfo::versionString };
     uint32_t lastUpdateCheckerRevision { 0 };
     UpdateChecker::Result updateCheckResult;
 
+    juce::Rectangle<float> clearButtonBounds;
     juce::Rectangle<float> gearButtonBounds;
     juce::Rectangle<float> modalCardBounds;
     juce::Rectangle<float> modalCloseButtonBounds;
@@ -275,7 +287,11 @@ private:
         void setExpanded (bool shouldExpand);
         bool isExpanded() const noexcept { return expanded; }
         void setPalette (const Theme::Palette& newPalette);
+        int getMidiClearSectionTop() const noexcept;
         int getUpdatesSectionTop() const noexcept;
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        void setDebugSectionTop (int y) noexcept;
+#endif
 
         void setCurrentPresetName (const juce::String& name);
 
@@ -288,6 +304,9 @@ private:
         bool expanded { false };
         bool isLayersHeaderHovered { false };
         juce::String currentPresetName { "Standard" };
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+        int debugSectionTop { 0 };
+#endif
     };
 
     juce::ComboBox themeComboBox;
@@ -303,11 +322,27 @@ private:
     juce::ToggleButton showPastChordsToggle { "Past Chord Tunnel" };
     juce::ToggleButton showGuidesToggle { "Background Guides" };
     juce::ToggleButton showNoteNamesToggle { "Note Name Labels" };
-    juce::ToggleButton showGuideDotsToggle { "12 Guide Dots" };
+
+    juce::TextEditor clearTriggerNumberEditor;
 
     juce::TextButton checkUpdatesButton { "Check for Updates" };
     juce::Label updateStatusLabel;
     juce::TextButton openReleaseButton { "Open Release Page" };
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+    DebugMidiLogger debugMidiLogger;
+    uint64_t lastDebugLogRevision { static_cast<uint64_t> (-1) };
+    double lastDebugFeedbackTimeMs { 0.0 };
+    juce::String debugFeedbackMessage;
+    std::unique_ptr<juce::FileChooser> debugLogFileChooser;
+
+    juce::Label debugLogCountLabel;
+    juce::TextButton debugCopyLogButton { "Copy" };
+    juce::TextButton debugExportLogButton { "Export" };
+    juce::TextButton debugClearLogButton { "Clear" };
+    juce::ToggleButton debugConsoleToggle { "Console DBG" };
+    juce::Label debugStatusLabel;
+#endif
 
     SettingsContentComponent settingsContent;
     juce::Viewport settingsViewport;
@@ -337,7 +372,7 @@ private:
     ResetIconButton resetShowPastChordsButton { "Reset Past Chord Tunnel" };
     ResetIconButton resetShowGuidesButton { "Reset Background Guides" };
     ResetIconButton resetShowNoteNamesButton { "Reset Note Name Labels" };
-    ResetIconButton resetShowGuideDotsButton { "Reset 12 Guide Dots" };
+    ResetIconButton resetClearTriggerNumberButton { "Reset Clear Trigger CC" };
 
     juce::Rectangle<float> drawingArea;
     juce::Point<float> circleCenter;

@@ -26,7 +26,8 @@ struct QueuedMidiEvent
         noteOff = 2,
         controlChange = 3,
         allNotesOff = 4,
-        pitchWheel = 5
+        pitchWheel = 5,
+        clearDisplay = 6
     };
 
     Type type { Type::other };
@@ -92,9 +93,12 @@ public:
     static constexpr bool defaultShowPastChords = true;
     static constexpr bool defaultShowGuides = true;
     static constexpr bool defaultShowNoteNames = true;
-    static constexpr bool defaultShowGuideDots = true;
 
     static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
+
+    static constexpr int defaultClearMidiTriggerNumber = -1; // -1 = Off, 0〜127 = MIDI CC 番号
+
+    static int clampClearMidiTriggerNumber (int raw) noexcept { return (raw < 0) ? -1 : juce::jlimit (0, 127, raw); }
 
     // 表示プリセット定義（カラーテーマおよびタイミング系スライダーはプリセットから独立管理）
     // 将来的に自動露出 (#98) 等をこの構造体と applyPreset() に追加する
@@ -109,7 +113,6 @@ public:
         bool showPastChords;
         bool showGuides;
         bool showNoteNames;
-        bool showGuideDots;
     };
 
     static constexpr const char* defaultPresetId = "standard";
@@ -149,12 +152,13 @@ public:
     bool getShowNoteNames() const noexcept;
     void setShowNoteNames (bool show);
 
-    bool getShowGuideDots() const noexcept;
-    void setShowGuideDots (bool show);
-
     int getThemeId() const noexcept;
     void setThemeId (int id);
 
+    int getClearMidiTriggerNumber() const noexcept;
+    void setClearMidiTriggerNumber (int number);
+
+    uint32_t getClearTriggerCount() const noexcept { return clearTriggerCount.load (std::memory_order_acquire); }
     juce::ValueTree& getSettingsState() noexcept { return settingsState; }
     const juce::ValueTree& getSettingsState() const noexcept { return settingsState; }
     uint32_t getSettingsRevision() const noexcept { return settingsRevision.load (std::memory_order_relaxed); }
@@ -189,7 +193,18 @@ private:
     juce::ValueTree settingsState { "VloomSettings" };
     std::atomic<uint32_t> settingsRevision { 1 };
 
-    void pushMidiEvent (const QueuedMidiEvent& event) noexcept;
+    // processBlock からロックフリーで参照するクリア用 MIDI トリガー設定・状態
+    std::atomic<int> clearMidiTriggerNumberAtomic { defaultClearMidiTriggerNumber };
+    std::atomic<uint32_t> clearTriggerConfigRevision { 0 };
+    std::atomic<uint32_t> clearTriggerCount { 0 };
+    std::atomic<bool> resetClearTrackingRequested { false };
+
+    // オーディオスレッド専用状態（processBlock 内でのみ更新）
+    uint32_t lastObservedClearConfigRevision { 0 };
+    bool clearCcWasHigh { false };
+
+    bool pushMidiEvent (const QueuedMidiEvent& event) noexcept;
+    void emitClearTrigger (int sampleOffset) noexcept;
     void setSettingProperty (const juce::Identifier& key, const juce::var& value);
     void setVisualSettingProperty (const juce::Identifier& key, const juce::var& value);
 
