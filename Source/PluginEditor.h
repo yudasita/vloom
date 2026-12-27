@@ -242,7 +242,9 @@ private:
      */
     juce::Colour applyGlowImpulse (juce::Colour base, float impulse) const noexcept;
 
-    // 設定パネル（右上歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
+    // 表示クリア＆設定パネル（右上クリア／歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
+    void clearDisplay();
+    void drawClearButton (juce::Graphics& g);
     void drawSettingsGearButton (juce::Graphics& g);
     void drawSettingsModalOverlay (juce::Graphics& g);
     void updateSettingsModalLayout();
@@ -257,15 +259,18 @@ private:
 
     bool isSettingsModalOpen { false };
     bool isGearButtonHovered { false };
+    bool isClearButtonHovered { false };
     bool isCloseButtonHovered { false };
     float settingsModalAlpha { 0.0f };
     uint32_t lastSyncedSettingsRevision { 0 };
+    uint32_t lastHandledClearTriggerCount { 0 };
 
     // GitHub Releases 連携による非同期アップデート確認
     UpdateChecker updateChecker { ProjectInfo::versionString };
     uint32_t lastUpdateCheckerRevision { 0 };
     UpdateChecker::Result updateCheckResult;
 
+    juce::Rectangle<float> clearButtonBounds;
     juce::Rectangle<float> gearButtonBounds;
     juce::Rectangle<float> modalCardBounds;
     juce::Rectangle<float> modalCloseButtonBounds;
@@ -281,6 +286,7 @@ private:
         void setExpanded (bool shouldExpand);
         bool isExpanded() const noexcept { return expanded; }
         void setPalette (const Theme::Palette& newPalette);
+        int getMidiClearSectionTop() const noexcept;
         int getUpdatesSectionTop() const noexcept;
 #if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
         void setDebugSectionTop (int y) noexcept;
@@ -315,6 +321,8 @@ private:
     juce::ToggleButton showPastChordsToggle { "Past Chord Tunnel" };
     juce::ToggleButton showGuidesToggle { "Background Guides" };
     juce::ToggleButton showNoteNamesToggle { "Note Name Labels" };
+
+    juce::TextEditor clearTriggerNumberEditor;
 
     juce::TextButton checkUpdatesButton { "Check for Updates" };
     juce::Label updateStatusLabel;

@@ -112,6 +112,7 @@ void VloomAudioProcessor::releaseResources()
 void VloomAudioProcessor::reset()
 {
     midiFifo.reset();
+    resetClearTrackingRequested.store (true, std::memory_order_release);
     QueuedMidiEvent event;
     event.type = QueuedMidiEvent::Type::allNotesOff;
     pushMidiEvent (event);
@@ -143,22 +144,52 @@ bool VloomAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 }
 #endif
 
-void VloomAudioProcessor::pushMidiEvent (const QueuedMidiEvent& event) noexcept
+bool VloomAudioProcessor::pushMidiEvent (const QueuedMidiEvent& event) noexcept
 {
     int start1 = 0, size1 = 0, start2 = 0, size2 = 0;
     midiFifo.prepareToWrite (1, start1, size1, start2, size2);
 
+    const int written = size1 + size2;
     if (size1 > 0)
         midiFifoBuffer[static_cast<size_t> (start1)] = event;
     else if (size2 > 0)
         midiFifoBuffer[static_cast<size_t> (start2)] = event;
 
-    midiFifo.finishedWrite (size1 + size2);
+    midiFifo.finishedWrite (written);
+    return written > 0;
+}
+
+void VloomAudioProcessor::emitClearTrigger (int sampleOffset) noexcept
+{
+    QueuedMidiEvent clearEvent;
+    clearEvent.type = QueuedMidiEvent::Type::clearDisplay;
+    clearEvent.sampleOffset = sampleOffset;
+
+    if (! pushMidiEvent (clearEvent))
+    {
+        // FIFO が満杯の場合でもクリア要求を取りこぼさないようカウンターで通知する
+        clearTriggerCount.fetch_add (1, std::memory_order_release);
+    }
 }
 
 void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     buffer.clear();
+
+    if (resetClearTrackingRequested.exchange (false, std::memory_order_acquire))
+    {
+        clearCcWasHigh = false;
+    }
+
+    const uint32_t configRevision = clearTriggerConfigRevision.load (std::memory_order_acquire);
+    if (configRevision != lastObservedClearConfigRevision)
+    {
+        lastObservedClearConfigRevision = configRevision;
+        clearCcWasHigh = false;
+    }
+
+    const int clearTargetNumber = clampClearMidiTriggerNumber (
+        clearMidiTriggerNumberAtomic.load (std::memory_order_relaxed));
 
     for (const auto metadata : midiMessages)
     {
@@ -185,22 +216,32 @@ void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         }
         else if (message.isAllNotesOff() || message.isAllSoundOff())
         {
+            clearCcWasHigh = false;
             event.type = QueuedMidiEvent::Type::allNotesOff;
             pushMidiEvent (event);
         }
         else if (message.isController())
         {
             const int ctrlNum = message.getControllerNumber();
+            const int ctrlVal = message.getControllerValue();
             if (ctrlNum == 120 || ctrlNum == 121 || ctrlNum == 123)
             {
+                clearCcWasHigh = false;
                 event.type = QueuedMidiEvent::Type::allNotesOff;
                 pushMidiEvent (event);
+            }
+            else if (clearTargetNumber >= 0 && ctrlNum == clearTargetNumber)
+            {
+                const bool isHigh = (ctrlVal >= 64);
+                if (isHigh && ! clearCcWasHigh)
+                    emitClearTrigger (sampleOffset);
+                clearCcWasHigh = isHigh;
             }
             else
             {
                 event.type = QueuedMidiEvent::Type::controlChange;
                 event.noteOrController = static_cast<uint8_t> (ctrlNum);
-                event.value = static_cast<uint8_t> (message.getControllerValue());
+                event.value = static_cast<uint8_t> (ctrlVal);
                 pushMidiEvent (event);
             }
         }
@@ -424,6 +465,20 @@ void VloomAudioProcessor::setThemeId (int id)
     setSettingProperty ("themeId", Theme::clampThemeId (id));
 }
 
+int VloomAudioProcessor::getClearMidiTriggerNumber() const noexcept
+{
+    const int val = static_cast<int> (settingsState.getProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber));
+    return clampClearMidiTriggerNumber (val);
+}
+
+void VloomAudioProcessor::setClearMidiTriggerNumber (int number)
+{
+    const int clamped = clampClearMidiTriggerNumber (number);
+    clearMidiTriggerNumberAtomic.store (clamped, std::memory_order_relaxed);
+    clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
+    setSettingProperty ("clearMidiTriggerNumber", clamped);
+}
+
 void VloomAudioProcessor::resetSettingsToDefaults()
 {
     settingsState.setProperty ("maxHistorySize", defaultMaxHistorySize, nullptr);
@@ -436,7 +491,10 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("showGuides", defaultShowGuides, nullptr);
     settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
     settingsState.setProperty ("themeId", defaultThemeId, nullptr);
+    settingsState.setProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber, nullptr);
     settingsState.setProperty ("presetId", juce::String (defaultPresetId), nullptr);
+    clearMidiTriggerNumberAtomic.store (defaultClearMidiTriggerNumber, std::memory_order_relaxed);
+    clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -468,6 +526,11 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowGuides (static_cast<bool> (restored.getProperty ("showGuides", defaultShowGuides)));
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
                 setThemeId (static_cast<int> (restored.getProperty ("themeId", defaultThemeId)));
+                const int legacyMode = static_cast<int> (restored.getProperty ("clearMidiTriggerMode", 1));
+                const int restoredCc = (legacyMode == 0)
+                    ? -1
+                    : static_cast<int> (restored.getProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber));
+                setClearMidiTriggerNumber (restoredCc);
 
                 // presetId が有効で現在のレイヤー構成と整合する場合のみ復元し、旧セッション等で未保存・不整合なら自動判定する
                 const juce::String matchedPresetId = detectMatchingPresetId();

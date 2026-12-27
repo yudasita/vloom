@@ -249,6 +249,11 @@ public:
                 return "AllOff  ch=" + juce::String (ch)
                      + (d1 > 0 ? (" src=CC" + juce::String (d1)) : juce::String());
 
+            case QueuedMidiEvent::Type::clearDisplay:
+                return "Clear   ch=" + juce::String (ch)
+                     + " d1=" + juce::String (d1)
+                     + " d2=" + juce::String (d2);
+
             case QueuedMidiEvent::Type::other:
             default:
                 return "Other   ch=" + juce::String (ch)
