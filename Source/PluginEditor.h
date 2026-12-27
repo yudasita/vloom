@@ -141,6 +141,11 @@ private:
     ChordHistoryQueue chordHistory { 8, 1.0f };
     PerspectiveProjection projection;
 
+    // 最新コード遷移の声部線・リボンが奥から手前へ伸びるアニメーション進捗（線形 0.0〜1.0）
+    static constexpr float kTransitionGrowthDurationSec = 0.65f;
+    float latestTransitionGrowth { 1.0f };
+    double lastGrowthTimerMs { 0.0 };
+
     /**
      * 深度 Z を履歴の最大深度に対して 0.0f〜1.0f に正規化して返す
      */
@@ -167,17 +172,19 @@ private:
     void drawSplitResolutionSurfaces (juce::Graphics& g,
                                       const std::deque<ChordEvent>& chords,
                                       const std::vector<SplitResolution::Resolution>& splitResolutions);
-    void drawPairSurfaces (juce::Graphics& g,
-                           const IntervalSurface::TransitionContext& ctx,
-                           const ChordEvent& fromChord,
-                           const ChordEvent& toChord,
-                           std::vector<VoiceLeadingConnection>& rawGroup);
+    std::vector<std::pair<int, int>> drawPairSurfaces (juce::Graphics& g,
+                                                       const IntervalSurface::TransitionContext& ctx,
+                                                       const ChordEvent& fromChord,
+                                                       const ChordEvent& toChord,
+                                                       std::vector<VoiceLeadingConnection>& rawGroup,
+                                                       bool tritoneOnly);
     void drawConvergenceSurfaces (juce::Graphics& g,
                                   const IntervalSurface::TransitionContext& ctx,
                                   const ChordEvent& fromChord,
                                   const ChordEvent& toChord,
                                   const std::vector<VoiceLeadingConnection>& rawGroup,
-                                  const std::vector<SplitResolution::Resolution>& splitResolutions);
+                                  const std::vector<SplitResolution::Resolution>& splitResolutions,
+                                  const std::vector<std::pair<int, int>>& claimedPairs);
     void drawIntervalSurface (juce::Graphics& g,
                               const IntervalSurface::Style& style,
                               const IntervalSurface::Quad& quad);
@@ -209,10 +216,17 @@ private:
                                        float toZ,
                                        float fromAlpha,
                                        float toAlpha,
-                                       bool isLatestTransition);
+                                       bool isLatestTransition,
+                                       float growthProgress = 1.0f,
+                                       float retractProgress = 0.0f);
     void drawForegroundChordLayer (juce::Graphics& g);
     void drawChordRingAndPolygon (juce::Graphics& g, const ChordEvent& chord, float effectiveAlpha, bool isForeground);
     juce::String getNoteNameForCircleIndex (int circleIdx) const;
+
+    /**
+     * 発光インパルス（0.0f〜1.0f）に応じて OKLab 明度上昇と微かな白混色を適用した色を返す
+     */
+    juce::Colour applyGlowImpulse (juce::Colour base, float impulse) const noexcept;
 
     // 設定パネル（右上歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
     void drawSettingsGearButton (juce::Graphics& g);
@@ -295,7 +309,7 @@ private:
     const juce::Colour guideGridColour    { 0x24ffffff }; // 中心クロスヘア・ガイド目盛
     const juce::Colour inactiveNoteColour { 0xff5a6378 }; // 未発音の音名テキスト
     const juce::Colour inactiveDotColour  { 0xff252b38 }; // 未発音の12音ガイドドット
-    const juce::Colour pointColour_root   { 0xffff5a5f }; // ルート音（洗練されたコーラルアクセント）
+    const juce::Colour pointColour_root   { 0xffb05cff }; // ルート音（視認性の高いビビッド・ラベンダー）
     const juce::Colour pointColour        { 0xfff1f5f9 }; // 通常の構成音（クリーンオフホワイト）
     
     // 五度圏上の距離（0〜6）に応じたインターバルカラー（MUSIC_THEORY.md 準拠）
@@ -326,6 +340,12 @@ private:
         std::vector<VoiceLeadingConnection> connections;
     };
     MultiGenVoiceLeadingCache voiceLeadingCache;
+
+    // 打鍵・コード確定時の発光インパルス＆指数減衰エンベロープ（60Hz timerCallback で更新）
+    std::array<float, 12> noteAttackImpulse {};
+    std::array<bool, 12> prevSoundingState {};
+    float chordAttackImpulse { 0.0f };
+    double lastTimerTimeMs { 0.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VloomAudioProcessorEditor)
 };
