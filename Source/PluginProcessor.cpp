@@ -268,12 +268,12 @@ void VloomAudioProcessor::setArpeggioThresholdMs (double ms)
 
 const std::array<VloomAudioProcessor::DisplayPreset, 4>& VloomAudioProcessor::getDisplayPresets() noexcept
 {
-    // 将来的に自動露出 (#98) 等のフィールドを追加可能（タイミング系は独立管理）
+    // 将来的に自動露出 (#98) 等のフィールドを追加可能（カラーテーマ・タイミング系は独立管理）
     static const std::array<DisplayPreset, 4> presets {{
-        { "standard", "Standard", defaultThemeId, defaultMaxHistorySize, defaultLayoutMode, defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames, defaultShowGuideDots },
-        { "silk",     "Silk",     static_cast<int> (Theme::ThemeId::MidnightBlue),      6,  0, true,  true,  false, false, true,  false },
-        { "analysis", "Analysis", static_cast<int> (Theme::ThemeId::DarkSlate),         12, 0, false, true,  true,  true,  true,  true  },
-        { "minimal",  "Minimal",  static_cast<int> (Theme::ThemeId::ClassicMonochrome), 4,  0, false, false, false, true,  true,  false }
+        { "standard", "Standard", defaultMaxHistorySize, defaultLayoutMode, defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames, defaultShowGuideDots },
+        { "silk",     "Silk",     6,  0, true,  true,  false, false, true,  false },
+        { "analysis", "Analysis", 12, 0, false, true,  true,  true,  true,  true  },
+        { "minimal",  "Minimal",  4,  0, false, false, false, true,  true,  false }
     }};
     return presets;
 }
@@ -290,7 +290,6 @@ const VloomAudioProcessor::DisplayPreset* VloomAudioProcessor::findPresetById (c
 
 juce::String VloomAudioProcessor::detectMatchingPresetId() const
 {
-    const int  themeId      = getThemeId();
     const int  historySize  = getMaxHistorySize();
     const int  layoutMode   = getLayoutMode();
     const bool surfaces     = getShowIntervalSurfaces();
@@ -302,8 +301,7 @@ juce::String VloomAudioProcessor::detectMatchingPresetId() const
 
     for (const auto& preset : getDisplayPresets())
     {
-        if (preset.themeId == themeId
-            && preset.maxHistorySize == historySize
+        if (preset.maxHistorySize == historySize
             && preset.layoutMode == layoutMode
             && preset.showIntervalSurfaces == surfaces
             && preset.showVoiceLeading == voiceLeading
@@ -337,8 +335,7 @@ void VloomAudioProcessor::applyPreset (const juce::String& presetId)
     if (preset == nullptr)
         return;
 
-    // タイミング系スライダー (Quantize / Arpeggio) は維持し、視覚・表示系設定のみ一括適用する
-    settingsState.setProperty ("themeId", preset->themeId, nullptr);
+    // テーマとタイミング系スライダー (Quantize / Arpeggio) は維持し、視覚・表示系設定のみ一括適用する
     settingsState.setProperty ("maxHistorySize", preset->maxHistorySize, nullptr);
     settingsState.setProperty ("layoutMode", preset->layoutMode, nullptr);
     settingsState.setProperty ("showIntervalSurfaces", preset->showIntervalSurfaces, nullptr);
@@ -447,7 +444,6 @@ void VloomAudioProcessor::setThemeId (int id)
 {
     const int clamped = Theme::clampThemeId (id);
     settingsState.setProperty ("themeId", clamped, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
