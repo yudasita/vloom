@@ -159,9 +159,6 @@ public:
     void setClearMidiTriggerNumber (int number);
 
     uint32_t getClearTriggerCount() const noexcept { return clearTriggerCount.load (std::memory_order_acquire); }
-
-    void resetSettingsToDefaults();
-
     juce::ValueTree& getSettingsState() noexcept { return settingsState; }
     const juce::ValueTree& getSettingsState() const noexcept { return settingsState; }
     uint32_t getSettingsRevision() const noexcept { return settingsRevision.load (std::memory_order_relaxed); }

@@ -478,26 +478,6 @@ void VloomAudioProcessor::setClearMidiTriggerNumber (int number)
     clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
     setSettingProperty ("clearMidiTriggerNumber", clamped);
 }
-
-void VloomAudioProcessor::resetSettingsToDefaults()
-{
-    settingsState.setProperty ("maxHistorySize", defaultMaxHistorySize, nullptr);
-    settingsState.setProperty ("quantizeWindowMs", defaultQuantizeWindowMs, nullptr);
-    settingsState.setProperty ("arpeggioThresholdMs", defaultArpeggioThresholdMs, nullptr);
-    settingsState.setProperty ("layoutMode", defaultLayoutMode, nullptr);
-    settingsState.setProperty ("showIntervalSurfaces", defaultShowIntervalSurfaces, nullptr);
-    settingsState.setProperty ("showVoiceLeading", defaultShowVoiceLeading, nullptr);
-    settingsState.setProperty ("showPastChords", defaultShowPastChords, nullptr);
-    settingsState.setProperty ("showGuides", defaultShowGuides, nullptr);
-    settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
-    settingsState.setProperty ("themeId", defaultThemeId, nullptr);
-    settingsState.setProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber, nullptr);
-    settingsState.setProperty ("presetId", juce::String (defaultPresetId), nullptr);
-    clearMidiTriggerNumberAtomic.store (defaultClearMidiTriggerNumber, std::memory_order_relaxed);
-    clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
-}
-
 //==============================================================================
 void VloomAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
