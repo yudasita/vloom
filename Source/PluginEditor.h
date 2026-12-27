@@ -233,6 +233,7 @@ private:
     void drawSettingsModalOverlay (juce::Graphics& g);
     void updateSettingsModalLayout();
     void syncSettingsFromProcessor();
+    void updatePresetSelectionUI();
     void setSettingsModalOpen (bool shouldOpen);
 
     bool isSettingsModalOpen { false };
@@ -256,6 +257,8 @@ private:
         void setExpanded (bool shouldExpand);
         bool isExpanded() const noexcept { return expanded; }
 
+        void setCurrentPresetName (const juce::String& name);
+
         std::function<void()> onToggleDisplayLayers;
 
     private:
@@ -263,12 +266,15 @@ private:
 
         bool expanded { false };
         bool isLayersHeaderHovered { false };
+        juce::String currentPresetName { "Standard" };
     };
 
     juce::Slider historySizeSlider;
     juce::Slider quantizeWindowSlider;
     juce::Slider arpeggioThresholdSlider;
     juce::ComboBox layoutModeComboBox;
+
+    std::array<juce::TextButton, 4> presetButtons;
 
     juce::ToggleButton showIntervalSurfacesToggle { "Interval Ribbons" };
     juce::ToggleButton showVoiceLeadingToggle { "Voice Leading Lines" };
