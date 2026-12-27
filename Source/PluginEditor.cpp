@@ -21,6 +21,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     {
         ChordEvent newChord = ChordEvent::fromMidiNotes (notes);
         chordHistory.pushChord (std::move (newChord));
+        latestTransitionGrowth = 0.0f;
         chordAttackImpulse = 1.0f;
     });
 
@@ -187,6 +188,14 @@ void VloomAudioProcessorEditor::timerCallback()
     // コード履歴キューのアニメーション更新
     chordHistory.updateAnimation (0.2f);
 
+    // 最新コード遷移の声部線・リボン伸長アニメーション更新（初回フレームは dt = 0）
+    const float growthDtSec = (lastGrowthTimerMs > 0.0)
+        ? juce::jlimit (0.0f, 0.1f, static_cast<float> ((currentTimeMs - lastGrowthTimerMs) * 0.001))
+        : 0.0f;
+    lastGrowthTimerMs = currentTimeMs;
+    if (latestTransitionGrowth < 1.0f)
+        latestTransitionGrowth = juce::jmin (1.0f, latestTransitionGrowth + growthDtSec / kTransitionGrowthDurationSec);
+
     // 設定ドロワーの表示・非表示アニメーション更新
     const float targetModalAlpha = isSettingsModalOpen ? 1.0f : 0.0f;
     if (std::abs (settingsModalAlpha - targetModalAlpha) > 0.004f)
@@ -268,6 +277,24 @@ void VloomAudioProcessorEditor::drawPastChordLayers (juce::Graphics& g)
     }
 }
 
+namespace
+{
+    // 双曲線イーズアウト（x*(1+k)/(x+k)）：初速は極めて速く飛び出し、終盤は止まらずに極限まで減速して着地する
+    float easeOutDecelerate (float t) noexcept
+    {
+        const float x = juce::jlimit (0.0f, 1.0f, t);
+        constexpr float kKnee = 0.075f;
+        return (x * (1.0f + kKnee)) / (x + kKnee);
+    }
+
+    // 奥から消滅する退域アニメーション用の滑らかなイージング（smoothstep 0〜1）
+    float easeInOutSmooth (float t) noexcept
+    {
+        const float x = juce::jlimit (0.0f, 1.0f, t);
+        return x * x * (3.0f - 2.0f * x);
+    }
+}
+
 void VloomAudioProcessorEditor::drawVoiceLeadingConnections (juce::Graphics& g)
 {
     const bool showRibbons = audioProcessor.getShowIntervalSurfaces();
@@ -313,6 +340,7 @@ void VloomAudioProcessorEditor::drawVoiceLeadingConnections (juce::Graphics& g)
     }
 
     const auto& connections = voiceLeadingCache.connections;
+    const float easedGrowth = easeOutDecelerate (latestTransitionGrowth);
 
     auto renderPass = [&] (bool drawBassPass)
     {
@@ -346,21 +374,29 @@ void VloomAudioProcessorEditor::drawVoiceLeadingConnections (juce::Graphics& g)
                 ? ((conn.generationSpan == 2) ? 0.85f : 0.74f)
                 : 1.0f;
 
+            const float threadGrowth  = isLatestTransition ? easedGrowth : 1.0f;
+            const float threadRetract = fromChord.isRetiring ? easeInOutSmooth (fromChord.retireProgress) : 0.0f;
+            const float depthT = std::pow (juce::jlimit (0.0f, 1.0f, toZ), 1.45f);
+            auto lerpDepth = [depthT] (float frontVal, float pastVal) noexcept
+            {
+                return frontVal + (pastVal - frontVal) * depthT;
+            };
+
             if (drawBassPass)
             {
-                const float bassGenDamp = (isLatestTransition ? 1.0f : 0.82f) * skipDamp;
+                const float bassGenDamp = lerpDepth (1.0f, 0.82f) * skipDamp;
                 const float fromAlpha = fromChord.alpha * 0.68f * bassGenDamp;
-                const float toAlpha   = ((toIdx == 0) ? fgAlpha : (toChord.alpha * 0.78f)) * bassGenDamp;
-                drawSingleVoiceLeadingThread (g, conn, fromZ, toZ, fromAlpha, toAlpha, isLatestTransition);
+                const float toAlpha   = lerpDepth (fgAlpha, toChord.alpha * 0.78f) * bassGenDamp;
+                drawSingleVoiceLeadingThread (g, conn, fromZ, toZ, fromAlpha, toAlpha, isLatestTransition, threadGrowth, threadRetract);
             }
             else
             {
-                const float normalGenDamp = (isLatestTransition ? 1.0f : 0.48f) * skipDamp;
-                const float tensionGenDamp = (isLatestTransition ? 1.0f : 0.82f) * skipDamp;
+                const float normalGenDamp  = lerpDepth (1.0f, 0.48f) * skipDamp;
+                const float tensionGenDamp = lerpDepth (1.0f, 0.82f) * skipDamp;
                 const float damp = conn.isTritoneResolution() ? tensionGenDamp : normalGenDamp;
                 const float fromAlpha = fromChord.alpha * 0.58f * damp;
-                const float toAlpha   = ((toIdx == 0) ? fgAlpha : (toChord.alpha * 0.68f)) * damp;
-                drawSingleVoiceLeadingThread (g, conn, fromZ, toZ, fromAlpha, toAlpha, isLatestTransition);
+                const float toAlpha   = lerpDepth (fgAlpha, toChord.alpha * 0.68f) * damp;
+                drawSingleVoiceLeadingThread (g, conn, fromZ, toZ, fromAlpha, toAlpha, isLatestTransition, threadGrowth, threadRetract);
             }
         }
     };
@@ -387,6 +423,102 @@ void VloomAudioProcessorEditor::drawVoiceLeadingConnections (juce::Graphics& g)
 //==============================================================================
 namespace
 {
+    // リボンを正規化範囲 [startProgress, endProgress]（各 0〜1）で切り詰め、
+    // 奥から手前へ伸びる途中形状（end < 1）および奥から手前へ消えていく退域形状（start > 0）を生成する
+    bool sliceQuadByRange (const IntervalSurface::Quad& quad,
+                           const IntervalSurface::Style& style,
+                           float startProgress,
+                           float endProgress,
+                           IntervalSurface::Quad& outQuad,
+                           IntervalSurface::Style& outStyle)
+    {
+        const float s = juce::jlimit (0.0f, 1.0f, startProgress);
+        const float e = juce::jlimit (0.0f, 1.0f, endProgress);
+        if (e - s <= 0.002f)
+            return false;
+
+        outQuad.fromB = (s > 0.0001f) ? (quad.fromB + (quad.toB - quad.fromB) * s) : quad.fromB;
+        outQuad.toB   = (e < 0.9999f) ? (quad.fromB + (quad.toB - quad.fromB) * e) : quad.toB;
+        outQuad.waypointsA.clear();
+
+        if (quad.waypointsA.empty())
+        {
+            outQuad.fromA = (s > 0.0001f) ? (quad.fromA + (quad.toA - quad.fromA) * s) : quad.fromA;
+            outQuad.toA   = (e < 0.9999f) ? (quad.fromA + (quad.toA - quad.fromA) * e) : quad.toA;
+        }
+        else
+        {
+            std::vector<juce::Point<float>> polyline;
+            polyline.reserve (quad.waypointsA.size() + 2);
+            polyline.push_back (quad.fromA);
+            for (const auto& wp : quad.waypointsA)
+                polyline.push_back (wp);
+            polyline.push_back (quad.toA);
+
+            std::vector<float> cumLen (polyline.size(), 0.0f);
+            for (size_t i = 1; i < polyline.size(); ++i)
+                cumLen[i] = cumLen[i - 1] + polyline[i - 1].getDistanceFrom (polyline[i]);
+
+            const float totalLen = cumLen.back();
+            if (totalLen <= 1.0e-4f)
+            {
+                outQuad.fromA = (s > 0.0001f) ? (quad.fromA + (quad.toA - quad.fromA) * s) : quad.fromA;
+                outQuad.toA   = (e < 0.9999f) ? (quad.fromA + (quad.toA - quad.fromA) * e) : quad.toA;
+            }
+            else
+            {
+                const float startLen = totalLen * s;
+                const float endLen   = totalLen * e;
+
+                auto sampleAt = [&] (float targetLen) -> juce::Point<float>
+                {
+                    if (targetLen <= 1.0e-4f)
+                        return polyline.front();
+                    if (targetLen >= totalLen - 1.0e-4f)
+                        return polyline.back();
+
+                    for (size_t i = 1; i < polyline.size(); ++i)
+                    {
+                        const float segLen = cumLen[i] - cumLen[i - 1];
+                        if (segLen <= 1.0e-4f)
+                            continue;
+                        if (cumLen[i] >= targetLen)
+                        {
+                            const float localT = juce::jlimit (0.0f, 1.0f, (targetLen - cumLen[i - 1]) / segLen);
+                            return polyline[i - 1] + (polyline[i] - polyline[i - 1]) * localT;
+                        }
+                    }
+                    return polyline.back();
+                };
+
+                outQuad.fromA = sampleAt (startLen);
+                outQuad.toA   = sampleAt (endLen);
+
+                for (size_t i = 1; i + 1 < polyline.size(); ++i)
+                {
+                    if (cumLen[i] > startLen + 1.0e-4f && cumLen[i] < endLen - 1.0e-4f)
+                        outQuad.waypointsA.push_back (polyline[i]);
+                }
+            }
+        }
+
+        outStyle = style;
+        outStyle.fromZ       = style.fromZ + (style.toZ - style.fromZ) * s;
+        outStyle.toZ         = style.fromZ + (style.toZ - style.fromZ) * e;
+        outStyle.colFrom     = HarmonicColour::interpolate (style.colFrom, style.colTo, s);
+        outStyle.colTo       = HarmonicColour::interpolate (style.colFrom, style.colTo, e);
+        outStyle.opacityFrom = style.opacityFrom + (style.opacityTo - style.opacityFrom) * s;
+        outStyle.opacityTo   = style.opacityFrom + (style.opacityTo - style.opacityFrom) * e;
+
+        if (s > 0.001f)
+        {
+            // 奥の境界線がくっきり切れて見えないよう、退域端を滑らかにぼかしつつ終端へ消す
+            outStyle.opacityFrom *= (1.0f - s) * (1.0f - s);
+            outStyle.opacityTo   *= (1.0f - s * s);
+        }
+        return true;
+    }
+
     // 知覚均等グラデーションの中間ストップ数（光膜リボン・声部線で共通利用）
     constexpr int kGradientInnerStops = 8;
 
@@ -480,16 +612,25 @@ namespace
         return false;
     }
 
-    // 世代遷移の濃さ（最新は 1.0、古いほど・世代をスキップするほど薄くする）
-    float generationDamping (int fromIdx, int toIdx) noexcept
+    // 世代遷移の濃さ（終点深度 toZ に連動して連続減衰し、1世代奥へ下がる際の急変を防ぐ）
+    float generationDamping (int fromIdx, int toIdx, float toZ) noexcept
     {
-        const bool isLatestTransition = (toIdx == 0);
         const int span = fromIdx - toIdx;
         // 3世代以上またぐ同時解決も最新遷移（toIdx == 0）では淡く視認できるよう 0.55 に抑える
         const float skipDamp = (span >= 3) ? 0.55f : ((span == 2) ? 0.72f : 1.0f);
-        const float ageDamp = isLatestTransition
-            ? 1.0f
-            : std::max (0.0f, 0.58f - 0.15f * static_cast<float> (toIdx));
+        const float z = std::max (0.0f, toZ);
+        float ageDamp = 0.0f;
+        if (z <= 1.0f)
+        {
+            // toZ: 0 -> 1 の間は初期の段差を和らげるよう滑らかに 1.00 -> 0.43 へ減衰
+            const float t = std::pow (z, 1.45f);
+            ageDamp = 1.0f + (0.43f - 1.0f) * t;
+        }
+        else if (z < 4.0f)
+        {
+            // toZ >= 1 以降は従来の各世代値（1: 0.43, 2: 0.28, 3: 0.13, 4: 0.00）を連続補間
+            ageDamp = std::max (0.0f, 0.58f - 0.15f * z);
+        }
         return ageDamp * skipDamp;
     }
 
@@ -643,13 +784,20 @@ namespace
     }
 
     // 音程が変化・解決する面を主役とし、平行移動面（distFrom == distTo）は繊細なガラス膜に抑える
-    float peakSurfaceOpacity (const IntervalSurface::Candidate& surf, bool isLatestTransition) noexcept
+    // toZ に応じて最前面（0.0）から過去世代（>= 1.0）の不透明度へ滑らかにフェードする
+    float peakSurfaceOpacity (const IntervalSurface::Candidate& surf, float toZ) noexcept
     {
+        const float t = std::pow (juce::jlimit (0.0f, 1.0f, toZ), 1.45f);
+        auto lerpOpacity = [t] (float frontOpacity, float pastOpacity) noexcept
+        {
+            return frontOpacity + (pastOpacity - frontOpacity) * t;
+        };
+
         if (surf.isTritoneEvent)
-            return isLatestTransition ? 0.30f : 0.16f;
+            return lerpOpacity (0.30f, 0.16f);
         if (surf.hasIntervalChange)
-            return isLatestTransition ? 0.23f : 0.12f;
-        return isLatestTransition ? 0.12f : 0.06f;
+            return lerpOpacity (0.23f, 0.12f);
+        return lerpOpacity (0.12f, 0.06f);
     }
 
     // 世代遷移の共通条件（世代減衰・コードのアルファ）を反映した、リボン1枚分のスタイルを作る
@@ -869,18 +1017,21 @@ void VloomAudioProcessorEditor::drawTransitionSurfaces (
     const std::vector<SplitResolution::Resolution>& splitResolutions)
 {
     const bool isLatestTransition = (toIdx == 0);
-    const float genDamp = generationDamping (fromIdx, toIdx);
+    const float toZ = isLatestTransition ? 0.0f : toChord.zPosition;
+    const float genDamp = generationDamping (fromIdx, toIdx, toZ);
     if (genDamp <= 0.01f)
         return;
 
     IntervalSurface::TransitionContext ctx;
     ctx.fromIdx = fromIdx;
     ctx.fromZ = fromChord.zPosition;
-    ctx.toZ   = isLatestTransition ? 0.0f : toChord.zPosition;
+    ctx.toZ   = toZ;
     ctx.genDamp = genDamp;
     ctx.fromAlpha = fromChord.alpha;
     ctx.toAlpha   = isLatestTransition ? 1.0f : toChord.alpha;
     ctx.isLatestTransition = isLatestTransition;
+    ctx.growthProgress = isLatestTransition ? easeOutDecelerate (latestTransitionGrowth) : 1.0f;
+    ctx.retractProgress = fromChord.isRetiring ? easeInOutSmooth (fromChord.retireProgress) : 0.0f;
 
     const bool tritoneOnly = (fromIdx - toIdx) > 2;
     const auto claimedPairs = drawPairSurfaces (g, ctx, fromChord, toChord, rawGroup, tritoneOnly);
@@ -930,7 +1081,7 @@ std::vector<std::pair<int, int>> VloomAudioProcessorEditor::drawPairSurfaces (
                                                                getIntervalColour (surf.distFrom, 1.0f),
                                                                getIntervalColour (surf.distTo,   1.0f),
                                                                surf.isTritoneEvent ? 0.55f : 0.22f,
-                                                               peakSurfaceOpacity (surf, ctx.isLatestTransition));
+                                                               peakSurfaceOpacity (surf, ctx.toZ));
         if (style.opacityFrom < 0.004f && style.opacityTo < 0.004f)
             continue;
 
@@ -941,9 +1092,20 @@ std::vector<std::pair<int, int>> VloomAudioProcessorEditor::drawPairSurfaces (
             projection.projectCircleIndex (connB.toCircleIndex,   ctx.toZ,   1.0f)
         };
 
-        drawIntervalSurface (g, style, quad);
+        if (ctx.retractProgress > 0.001f || ctx.growthProgress < 0.999f)
+        {
+            IntervalSurface::Quad slicedQuad;
+            IntervalSurface::Style slicedStyle;
+            if (sliceQuadByRange (quad, style, ctx.retractProgress, ctx.growthProgress, slicedQuad, slicedStyle))
+                drawIntervalSurface (g, slicedStyle, slicedQuad);
+        }
+        else
+        {
+            drawIntervalSurface (g, style, quad);
+        }
         claimedPairs.push_back (normalizePair (connA.fromCircleIndex, connB.fromCircleIndex));
 
+        // 縁線の色馴染みは伸長途中でちらつかないよう完了後のスタイルを参照する
         recordSurfaceLineTint (connA, style);
         recordSurfaceLineTint (connB, style);
     }
@@ -968,7 +1130,7 @@ void VloomAudioProcessorEditor::drawConvergenceSurfaces (
 
     // トライトーン面と同じ基準の濃さから、完全な解決（3度など）ではない分だけ抑える
     const IntervalSurface::Candidate tritoneRef { 0, 0, 6, 0, true, true };
-    const float peakOpacity = peakSurfaceOpacity (tritoneRef, ctx.isLatestTransition) * kConvergenceOpacityScale;
+    const float peakOpacity = peakSurfaceOpacity (tritoneRef, ctx.toZ) * kConvergenceOpacityScale;
 
     const IntervalSurface::Style style = makeSurfaceStyle (ctx,
                                                            getIntervalColour (6, 1.0f),  // 緊張（トライトーン）
@@ -988,7 +1150,17 @@ void VloomAudioProcessorEditor::drawConvergenceSurfaces (
             convergencePoint
         };
 
-        drawIntervalSurface (g, style, quad);
+        if (ctx.retractProgress > 0.001f || ctx.growthProgress < 0.999f)
+        {
+            IntervalSurface::Quad slicedQuad;
+            IntervalSurface::Style slicedStyle;
+            if (sliceQuadByRange (quad, style, ctx.retractProgress, ctx.growthProgress, slicedQuad, slicedStyle))
+                drawIntervalSurface (g, slicedStyle, slicedQuad);
+        }
+        else
+        {
+            drawIntervalSurface (g, style, quad);
+        }
 
         for (const auto& thread : ribbon.threads)
             recordSurfaceLineTint (thread, style);
@@ -1016,8 +1188,8 @@ void VloomAudioProcessorEditor::drawSplitResolutionSurfaces (
         const auto& fromChord = chords[static_cast<size_t> (split.fromIdx)];
         const bool followsEarlyVoice = (split.earlyChain.size() >= 2);
 
-        const float dampEarly = generationDamping (split.fromIdx, earlyGen);
-        const float dampLate  = generationDamping (split.fromIdx, lateGen);
+        const float dampEarly = generationDamping (split.fromIdx, earlyGen, zOf (earlyGen));
+        const float dampLate  = generationDamping (split.fromIdx, lateGen,  zOf (lateGen));
         if (std::max (dampEarly, dampLate) <= 0.01f)
             continue;
 
@@ -1026,6 +1198,8 @@ void VloomAudioProcessorEditor::drawSplitResolutionSurfaces (
         ctx.fromZ = fromChord.zPosition;
         ctx.fromAlpha = fromChord.alpha;
         ctx.isLatestTransition = (lateGen == 0);
+        ctx.growthProgress = ctx.isLatestTransition ? easeOutDecelerate (latestTransitionGrowth) : 1.0f;
+        ctx.retractProgress = fromChord.isRetiring ? easeInOutSmooth (fromChord.retireProgress) : 0.0f;
         if (followsEarlyVoice)
         {
             // 手前の辺は、後から解決する声部の世代にそろう
@@ -1052,7 +1226,7 @@ void VloomAudioProcessorEditor::drawSplitResolutionSurfaces (
                                                                getIntervalColour (6, 1.0f),
                                                                getIntervalColour (resolvedDist, 1.0f),
                                                                0.55f,
-                                                               peakSurfaceOpacity (tritoneRef, ctx.isLatestTransition));
+                                                               peakSurfaceOpacity (tritoneRef, ctx.toZ));
         if (style.opacityFrom < 0.004f && style.opacityTo < 0.004f)
             continue;
 
@@ -1073,7 +1247,17 @@ void VloomAudioProcessorEditor::drawSplitResolutionSurfaces (
             }
         }
 
-        drawIntervalSurface (g, style, quad);
+        if (ctx.retractProgress > 0.001f || ctx.growthProgress < 0.999f)
+        {
+            IntervalSurface::Quad slicedQuad;
+            IntervalSurface::Style slicedStyle;
+            if (sliceQuadByRange (quad, style, ctx.retractProgress, ctx.growthProgress, slicedQuad, slicedStyle))
+                drawIntervalSurface (g, slicedStyle, slicedQuad);
+        }
+        else
+        {
+            drawIntervalSurface (g, style, quad);
+        }
 
         recordSurfaceLineTint (split.early, style);
         recordSurfaceLineTint (split.late, style);
@@ -1331,20 +1515,21 @@ void VloomAudioProcessorEditor::fillSurfaceWithAurora (
     g.setGradientFill (grad);
     g.fillPath (shapePath);
 
-    // 分割線を一切作らずに同一パスへ柔らかなラジアル光沢を重ね、ガラス／オーロラ膜の透明感を出す（最新遷移のみ）
-    if (! style.isLatestTransition || fill.sheenRadius <= 4.0f)
+    // 分割線を一切作らずに同一パスへ柔らかなラジアル光沢を重ね、ガラス／オーロラ膜の透明感を出す（toZ が奥へ進むにつれ滑らかに減衰）
+    const float sheenDepthFade = 1.0f - std::pow (juce::jlimit (0.0f, 1.0f, style.toZ), 1.45f);
+    if (sheenDepthFade <= 0.01f || fill.sheenRadius <= 4.0f)
         return;
 
-    const float sheenBoost = 1.0f + 1.50f * chordAttackImpulse;
-    const float sheenAlpha = juce::jlimit (0.0f, 0.82f, kSheenAlphaScale * sheenBoost * std::max (fill.alphaStart, fill.alphaEnd));
+    const float sheenBoost = 1.0f + 1.50f * attackImp;
+    const float sheenAlpha = juce::jlimit (0.0f, 0.82f, kSheenAlphaScale * sheenDepthFade * sheenBoost * std::max (fill.alphaStart, fill.alphaEnd));
     if (sheenAlpha < 0.003f)
         return;
 
     const juce::Colour baseMidCol = getSurfaceColour (style, fill.tMid, 1.0f);
     const juce::Colour midCol = applyGlowImpulse (
         HarmonicColour::interpolateLab (
-            baseMidCol, juce::Colours::white, kSheenWhiteMix * (1.0f - 0.70f * chordAttackImpulse)),
-        chordAttackImpulse * 0.95f);
+            baseMidCol, juce::Colours::white, kSheenWhiteMix * (1.0f - 0.70f * attackImp)),
+        attackImp * 0.95f);
     const juce::Point<float> rimPt = fill.sheenCenter + juce::Point<float> (fill.sheenRadius, 0.0f);
     juce::ColourGradient radialSheen (
         midCol.withAlpha (sheenAlpha), fill.sheenCenter.x, fill.sheenCenter.y,
@@ -1362,10 +1547,23 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     float toZ,
     float fromAlpha,
     float toAlpha,
-    bool isLatestTransition)
+    bool isLatestTransition,
+    float growthProgress,
+    float retractProgress)
 {
-    const juce::Point<float> pFrom = projection.projectCircleIndex (conn.fromCircleIndex, fromZ, 1.0f);
-    const juce::Point<float> pTo   = projection.projectCircleIndex (conn.toCircleIndex,   toZ,   1.0f);
+    const float s = juce::jlimit (0.0f, 1.0f, retractProgress);
+    const float e = juce::jlimit (0.0f, 1.0f, growthProgress);
+    if (e - s <= 0.002f)
+        return;
+
+    const bool isRetracting = (s > 0.001f);
+    const bool isGrowing    = (e < 0.999f);
+    const bool isSliced     = (isRetracting || isGrowing);
+
+    const juce::Point<float> pFrom       = projection.projectCircleIndex (conn.fromCircleIndex, fromZ, 1.0f);
+    const juce::Point<float> pTo         = projection.projectCircleIndex (conn.toCircleIndex,   toZ,   1.0f);
+    const juce::Point<float> drawStartPt = isRetracting ? (pFrom + (pTo - pFrom) * s) : pFrom;
+    const juce::Point<float> drawEndPt   = isGrowing    ? (pFrom + (pTo - pFrom) * e) : pTo;
 
     const float midZ = (fromZ + toZ) * 0.5f;
     // ベースラインは奥に行っても細くなりすぎないよう最小スケールを高めに確保
@@ -1489,7 +1687,7 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         threadBaseColours[static_cast<size_t> (i)] = applyAerialPerspective (colAtT, zAtT, 1.0f, aerialResistance);
     }
 
-    const juce::Line<float> line (pFrom, pTo);
+    const juce::Line<float> line (drawStartPt, drawEndPt);
 
     // =========================================================================
     // 多層ブルーム（Multi-layer Bloom）＋ 被写界深度（Depth of Field）レンダリング
@@ -1504,14 +1702,18 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         const float aFrom = finalFromAlpha * fromAlphaScale;
         const float aTo   = finalToAlpha   * toAlphaScale;
         const juce::ColourGradient grad = makePerceptualGradient (
-            pFrom,
-            pTo,
+            drawStartPt,
+            drawEndPt,
             kGradientInnerStops,
             [&] (float frac)
             {
+                const float scaledFrac = isSliced ? (s + (e - s) * frac) : frac;
                 const int idx = juce::jlimit (0, kThreadTotalStops - 1,
-                                              static_cast<int> (std::lround (frac * static_cast<float> (kThreadTotalStops - 1))));
-                const float alphaAtT = aFrom + (aTo - aFrom) * frac;
+                                              static_cast<int> (std::lround (scaledFrac * static_cast<float> (kThreadTotalStops - 1))));
+                const float retractFade = isRetracting
+                    ? (juce::jlimit (0.0f, 1.0f, frac * 3.5f) * (1.0f - s * s))
+                    : 1.0f;
+                const float alphaAtT = (aFrom + (aTo - aFrom) * scaledFrac) * retractFade;
                 return threadBaseColours[static_cast<size_t> (idx)].withMultipliedAlpha (alphaAtT);
             });
         g.setGradientFill (grad);
@@ -1556,26 +1758,37 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     const float coreAlphaTo   = juce::jlimit (0.0f, 1.0f, finalToAlpha   * (0.90f + 0.10f * attackImp) * toCoreSharpness);
 
     const juce::ColourGradient coreGrad = makePerceptualGradient (
-        pFrom,
-        pTo,
+        drawStartPt,
+        drawEndPt,
         kGradientInnerStops,
         [&] (float frac)
         {
-            const float zAtT = fromZ + (toZ - fromZ) * frac;
-            const float alphaAtT = coreAlphaFrom + (coreAlphaTo - coreAlphaFrom) * frac;
-            const juce::Colour colAtT = HarmonicColour::interpolate (coreRawStart, coreRawEnd, frac);
+            const float scaledFrac = isSliced ? (s + (e - s) * frac) : frac;
+            const float zAtT = fromZ + (toZ - fromZ) * scaledFrac;
+            const float retractFade = isRetracting
+                ? (juce::jlimit (0.0f, 1.0f, frac * 3.5f) * (1.0f - s * s))
+                : 1.0f;
+            const float alphaAtT = (coreAlphaFrom + (coreAlphaTo - coreAlphaFrom) * scaledFrac) * retractFade;
+            const juce::Colour colAtT = HarmonicColour::interpolate (coreRawStart, coreRawEnd, scaledFrac);
             return applyAerialPerspective (colAtT, zAtT, alphaAtT, aerialResistance);
         });
     g.setGradientFill (coreGrad);
     g.drawLine (line, coreWidth);
 
-    // Layer 6: 端点（音ノードとの接続部）の結合グロー
+    // Layer 6: 端点（音ノードとの接続部／伸長中は先端）の結合グロー
     if (isLatestTransition)
     {
         const float dotGlowRadius = strokeWidth * (1.35f + 0.45f * attackImp);
-        const float dotGlowAlpha  = juce::jlimit (0.0f, 1.0f, finalToAlpha * (0.32f + 0.42f * attackImp));
-        g.setColour (threadBaseColours.back().withMultipliedAlpha (dotGlowAlpha));
-        g.fillEllipse (pTo.x - dotGlowRadius, pTo.y - dotGlowRadius, dotGlowRadius * 2.0f, dotGlowRadius * 2.0f);
+        const int tipIdx = isGrowing
+            ? juce::jlimit (0, kThreadTotalStops - 1,
+                            static_cast<int> (std::lround (e * static_cast<float> (kThreadTotalStops - 1))))
+            : (kThreadTotalStops - 1);
+        const float tipAlpha = isGrowing
+            ? (finalFromAlpha + (finalToAlpha - finalFromAlpha) * e)
+            : finalToAlpha;
+        const float dotGlowAlpha = juce::jlimit (0.0f, 1.0f, tipAlpha * (0.32f + 0.42f * attackImp));
+        g.setColour (threadBaseColours[static_cast<size_t> (tipIdx)].withMultipliedAlpha (dotGlowAlpha));
+        g.fillEllipse (drawEndPt.x - dotGlowRadius, drawEndPt.y - dotGlowRadius, dotGlowRadius * 2.0f, dotGlowRadius * 2.0f);
     }
 }
 
@@ -1711,7 +1924,8 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
     // 1. 深度 Z における五度圏リング（空気遠近＋被写界深度により奥のリングほど柔らかくボケて霞む）
     if (audioProcessor.getShowGuides())
     {
-        const float ringAlpha = isForeground ? 1.0f : juce::jlimit (0.10f, 0.65f, effectiveAlpha * 0.78f);
+        const float minRingAlpha = chord.isRetiring ? 0.0f : 0.10f;
+        const float ringAlpha = isForeground ? 1.0f : juce::jlimit (minRingAlpha, 0.65f, effectiveAlpha * 0.78f);
         if (!isForeground && dofBlur > 0.05f)
         {
             const juce::Colour ringBlurCol = applyAerialPerspective (

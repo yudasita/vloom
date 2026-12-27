@@ -86,6 +86,7 @@ public:
         chord.tritoneResolved = !chord.hasTritone();
         chord.resolvedAtGeneration = -1;
         chord.isRetiring = false;
+        chord.retireProgress = 0.0f;
 
         history.push_front (std::move (chord));
 
@@ -116,6 +117,7 @@ public:
         front.tritonePairResolved.assign (front.tritonePairs.size(), false);
         front.tritoneResolved = !front.hasTritone();
         front.isRetiring = false;
+        front.retireProgress = 0.0f;
 
         // 最新コードの構成音更新に伴い、過去の未解決トライトーンペアが解決されたかも個別に再チェック
         for (size_t i = 1; i < history.size(); ++i)
@@ -152,10 +154,13 @@ public:
 
             if (item.isRetiring)
             {
-                // 退役中のコードは奥へ後退しながらアルファ値を 0 へ滑らかに減衰
-                item.alpha += (0.0f - item.alpha) * std::min (1.0f, clampedFactor * 1.35f);
+                // 退役中のコードは奥へ後退しながらアルファ値を 0 へ滑らかに減衰し、
+                // 同時に奥から手前へ声部線・リボンが消えていく進捗を更新する
+                item.alpha += (0.0f - item.alpha) * std::min (1.0f, clampedFactor * 1.45f);
                 if (item.alpha < 0.015f)
                     item.alpha = 0.0f;
+
+                item.retireProgress = std::min (1.0f, item.retireProgress + 0.036f);
             }
             else if (item.hasUnresolvedTritone())
             {
@@ -254,6 +259,7 @@ private:
     void markAsRetiring (ChordEvent& item) noexcept
     {
         item.isRetiring = true;
+        item.retireProgress = 0.0f;
         item.targetZ = (static_cast<float> (item.generation) + 0.85f) * spacingBetweenGenerations;
     }
 
@@ -262,7 +268,7 @@ private:
         while (history.size() > 1)
         {
             const auto& back = history.back();
-            if (back.isRetiring && back.alpha <= 0.02f)
+            if (back.isRetiring && back.alpha <= 0.02f && back.retireProgress >= 0.999f)
             {
                 history.pop_back();
             }

@@ -141,6 +141,11 @@ private:
     ChordHistoryQueue chordHistory { 8, 1.0f };
     PerspectiveProjection projection;
 
+    // 最新コード遷移の声部線・リボンが奥から手前へ伸びるアニメーション進捗（線形 0.0〜1.0）
+    static constexpr float kTransitionGrowthDurationSec = 0.65f;
+    float latestTransitionGrowth { 1.0f };
+    double lastGrowthTimerMs { 0.0 };
+
     /**
      * 深度 Z を履歴の最大深度に対して 0.0f〜1.0f に正規化して返す
      */
@@ -211,7 +216,9 @@ private:
                                        float toZ,
                                        float fromAlpha,
                                        float toAlpha,
-                                       bool isLatestTransition);
+                                       bool isLatestTransition,
+                                       float growthProgress = 1.0f,
+                                       float retractProgress = 0.0f);
     void drawForegroundChordLayer (juce::Graphics& g);
     void drawChordRingAndPolygon (juce::Graphics& g, const ChordEvent& chord, float effectiveAlpha, bool isForeground);
 
