@@ -1,0 +1,99 @@
+name: macOS Debug Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # JUCE の取得バージョンを一箇所で固定管理する
+  JUCE_VERSION: "9.0.7"
+
+jobs:
+  build-macos:
+    name: Build (Debug / Standalone & VST3)
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clone JUCE (${{ env.JUCE_VERSION }})
+        run: |
+          JUCE_DIR="${RUNNER_TEMP}/JUCE"
+          git clone --depth 1 --branch "${JUCE_VERSION}" https://github.com/juce-framework/JUCE.git "${JUCE_DIR}"
+          echo "JUCE_DIR=${JUCE_DIR}" >> "${GITHUB_ENV}"
+
+      - name: Build Projucer (Debug)
+        run: |
+          PROJUCER_XCODEPROJ="${JUCE_DIR}/extras/Projucer/Builds/MacOSX/Projucer.xcodeproj"
+          xcodebuild \
+            -project "${PROJUCER_XCODEPROJ}" \
+            -scheme "Projucer - App" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+          PROJUCER_BIN="${JUCE_DIR}/extras/Projucer/Builds/MacOSX/build/Debug/Projucer.app/Contents/MacOS/Projucer"
+          if [ ! -x "${PROJUCER_BIN}" ]; then
+            echo "::error::Projucer binary not found or not executable: ${PROJUCER_BIN}"
+            exit 1
+          fi
+          echo "PROJUCER_BIN=${PROJUCER_BIN}" >> "${GITHUB_ENV}"
+
+      - name: Resolve JUCE module paths and resave VLOOM.jucer
+        run: |
+          # VLOOM.jucer を変更せずに JUCE モジュールパスを解決する:
+          # 1. useGlobalPath="1" のモジュール向けに Projucer のグローバル検索パスを設定
+          "${PROJUCER_BIN}" --set-global-search-path osx defaultJuceModulePath "${JUCE_DIR}/modules"
+          # 2. useGlobalPath="0" で /Applications/JUCE/modules 前提の相対パスが混在した場合にも
+          #    VLOOM.jucer を書き換えずに解決できるよう、未配置時のみシンボリックリンクを作成
+          if [ ! -e /Applications/JUCE ]; then
+            sudo ln -s "${JUCE_DIR}" /Applications/JUCE
+          fi
+
+          # --fix-missing-dependencies は付けず、コミット対象の VLOOM.jucer を意図せず書き換えない
+          "${PROJUCER_BIN}" --resave "${PWD}/VLOOM.jucer"
+
+      - name: Build Standalone and VST3 (Debug)
+        run: |
+          # Projucer 生成プロジェクトの VST3 コピーステップ（デフォルト有効）が
+          # コピー先ディレクトリ不在で失敗しないよう事前作成する
+          mkdir -p "${HOME}/Library/Audio/Plug-Ins/VST3"
+
+          xcodebuild \
+            -project "Builds/MacOSX/VLOOM.xcodeproj" \
+            -scheme "VLOOM - All" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+          # Standalone と VST3 の成果物が生成されたことを確認する
+          APP_PATH="Builds/MacOSX/build/Debug/VLOOM(Debug).app"
+          VST3_PATH="Builds/MacOSX/build/Debug/VLOOM(Debug).vst3"
+
+          if [ ! -d "${APP_PATH}" ]; then
+            echo "::error::Standalone artifact not found: ${APP_PATH}"
+            exit 1
+          fi
+          if [ ! -d "${VST3_PATH}" ]; then
+            echo "::error::VST3 artifact not found: ${VST3_PATH}"
+            exit 1
+          fi
+
+          echo "Built Standalone: ${APP_PATH}"
+          echo "Built VST3:       ${VST3_PATH}"

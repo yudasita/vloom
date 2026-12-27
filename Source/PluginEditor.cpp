@@ -11,7 +11,7 @@
 #include <algorithm>
 
 //==============================================================================
-HarmonyVisualizerAudioProcessorEditor::HarmonyVisualizerAudioProcessorEditor (HarmonyVisualizerAudioProcessor& p)
+VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
     setSize (400, 400);
@@ -89,12 +89,12 @@ HarmonyVisualizerAudioProcessorEditor::HarmonyVisualizerAudioProcessorEditor (Ha
         settingsContent.addAndMakeVisible (toggle);
     };
 
-    configureToggle (showIntervalSurfacesToggle, &HarmonyVisualizerAudioProcessor::setShowIntervalSurfaces);
-    configureToggle (showVoiceLeadingToggle, &HarmonyVisualizerAudioProcessor::setShowVoiceLeading);
-    configureToggle (showPastChordsToggle, &HarmonyVisualizerAudioProcessor::setShowPastChords);
-    configureToggle (showGuidesToggle, &HarmonyVisualizerAudioProcessor::setShowGuides);
-    configureToggle (showNoteNamesToggle, &HarmonyVisualizerAudioProcessor::setShowNoteNames);
-    configureToggle (showGuideDotsToggle, &HarmonyVisualizerAudioProcessor::setShowGuideDots);
+    configureToggle (showIntervalSurfacesToggle, &VloomAudioProcessor::setShowIntervalSurfaces);
+    configureToggle (showVoiceLeadingToggle, &VloomAudioProcessor::setShowVoiceLeading);
+    configureToggle (showPastChordsToggle, &VloomAudioProcessor::setShowPastChords);
+    configureToggle (showGuidesToggle, &VloomAudioProcessor::setShowGuides);
+    configureToggle (showNoteNamesToggle, &VloomAudioProcessor::setShowNoteNames);
+    configureToggle (showGuideDotsToggle, &VloomAudioProcessor::setShowGuideDots);
 
     settingsContent.onToggleDisplayLayers = [this]()
     {
@@ -127,14 +127,14 @@ HarmonyVisualizerAudioProcessorEditor::HarmonyVisualizerAudioProcessorEditor (Ha
     setResizeLimits (300, 300, 1000, 1000);
 }
 
-HarmonyVisualizerAudioProcessorEditor::~HarmonyVisualizerAudioProcessorEditor()
+VloomAudioProcessorEditor::~VloomAudioProcessorEditor()
 {
     stopTimer();
     settingsViewport.setViewedComponent (nullptr, false);
 }
 
 //==============================================================================
-void HarmonyVisualizerAudioProcessorEditor::timerCallback()
+void VloomAudioProcessorEditor::timerCallback()
 {
     const double currentTimeMs = juce::Time::getMillisecondCounterHiRes();
 
@@ -170,7 +170,7 @@ void HarmonyVisualizerAudioProcessorEditor::timerCallback()
     repaint();
 }
 
-void HarmonyVisualizerAudioProcessorEditor::paint (juce::Graphics& g)
+void VloomAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (backgroundColour); // 背景（スレートチャコール）
 
@@ -194,12 +194,12 @@ void HarmonyVisualizerAudioProcessorEditor::paint (juce::Graphics& g)
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::paintOverChildren (juce::Graphics& g)
+void VloomAudioProcessorEditor::paintOverChildren (juce::Graphics& g)
 {
     juce::ignoreUnused (g);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawBackgroundGuides (juce::Graphics& g)
+void VloomAudioProcessorEditor::drawBackgroundGuides (juce::Graphics& g)
 {
     if (!audioProcessor.getShowGuides())
         return;
@@ -214,7 +214,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawBackgroundGuides (juce::Graphics
     g.fillEllipse (circleCenter.x - centerDotRadius, circleCenter.y - centerDotRadius, centerDotRadius * 2.0f, centerDotRadius * 2.0f);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawPastChordLayers (juce::Graphics& g)
+void VloomAudioProcessorEditor::drawPastChordLayers (juce::Graphics& g)
 {
     if (!audioProcessor.getShowPastChords())
         return;
@@ -235,7 +235,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawPastChordLayers (juce::Graphics&
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawVoiceLeadingConnections (juce::Graphics& g)
+void VloomAudioProcessorEditor::drawVoiceLeadingConnections (juce::Graphics& g)
 {
     const bool showRibbons = audioProcessor.getShowIntervalSurfaces();
     const bool showLines   = audioProcessor.getShowVoiceLeading();
@@ -662,7 +662,7 @@ namespace
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawIntervalSurfaces (
+void VloomAudioProcessorEditor::drawIntervalSurfaces (
     juce::Graphics& g,
     const std::vector<VoiceLeadingConnection>& connections)
 {
@@ -710,7 +710,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawIntervalSurfaces (
     drawSplitResolutionSurfaces (g, chords, splitResolutions);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawTransitionSurfaces (
+void VloomAudioProcessorEditor::drawTransitionSurfaces (
     juce::Graphics& g,
     const ChordEvent& fromChord,
     const ChordEvent& toChord,
@@ -738,7 +738,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawTransitionSurfaces (
 }
 
 // 2本の主要声部スレッドで作るリボン（コード辺 -> コード辺）
-void HarmonyVisualizerAudioProcessorEditor::drawPairSurfaces (
+void VloomAudioProcessorEditor::drawPairSurfaces (
     juce::Graphics& g,
     const IntervalSurface::TransitionContext& ctx,
     const ChordEvent& fromChord,
@@ -791,7 +791,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawPairSurfaces (
 
 // 始点のトライトーンペアが、終点の単音へ収束するリボン（三角形：トライトーン -> 1音）
 // 例: B+F -> C、G7 -> C（B->C が接続している場合）。終点が1音なので、ペアのもう一方の音に接続がなくても描く
-void HarmonyVisualizerAudioProcessorEditor::drawConvergenceSurfaces (
+void VloomAudioProcessorEditor::drawConvergenceSurfaces (
     juce::Graphics& g,
     const IntervalSurface::TransitionContext& ctx,
     const ChordEvent& fromChord,
@@ -838,7 +838,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawConvergenceSurfaces (
 // 先に解決した声部（B->C）が、その後も手前の世代まで続く（C->C）場合は、リボンの縁もその声部に沿って伸ばし、
 // 手前の辺が最新コードの C-E で平らになる多角形（B・F・E・手前の C・奥の C の五角形）にする。
 // 声部を手前の世代まで辿れない場合は、解決先の2点が異なる奥行きにある、ねじれた四角形のままにする
-void HarmonyVisualizerAudioProcessorEditor::drawSplitResolutionSurfaces (
+void VloomAudioProcessorEditor::drawSplitResolutionSurfaces (
     juce::Graphics& g,
     const std::deque<ChordEvent>& chords,
     const std::vector<SplitResolution::Resolution>& splitResolutions)
@@ -918,7 +918,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawSplitResolutionSurfaces (
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::recordSurfaceLineTint (
+void VloomAudioProcessorEditor::recordSurfaceLineTint (
     const VoiceLeadingConnection& conn,
     const IntervalSurface::Style& style)
 {
@@ -938,7 +938,7 @@ void HarmonyVisualizerAudioProcessorEditor::recordSurfaceLineTint (
 // 1) 反行トライトーン等で声部線が交差する場合は、厳密な交点 X で2つの凸三角形へ分割
 // 2) コード辺同士が交差する特殊な回転ケースも、自己交差なしに2三角形へ分割
 // 3) 非交差面は単一の連続4頂点パスとして一括描画（分割筋・葉脈ゼロ）
-void HarmonyVisualizerAudioProcessorEditor::drawIntervalSurface (
+void VloomAudioProcessorEditor::drawIntervalSurface (
     juce::Graphics& g,
     const IntervalSurface::Style& style,
     const IntervalSurface::Quad& quad)
@@ -957,7 +957,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawIntervalSurface (
         fillConvexSurface (g, style, quad);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::fillCrossedVoiceSurface (
+void VloomAudioProcessorEditor::fillCrossedVoiceSurface (
     juce::Graphics& g,
     const IntervalSurface::Style& style,
     const IntervalSurface::Quad& quad,
@@ -1020,7 +1020,7 @@ void HarmonyVisualizerAudioProcessorEditor::fillCrossedVoiceSurface (
     fillSurfaceWithAurora (g, style, lobeTo, fillTo);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::fillCrossedChordEdgeSurface (
+void VloomAudioProcessorEditor::fillCrossedChordEdgeSurface (
     juce::Graphics& g,
     const IntervalSurface::Style& style,
     const IntervalSurface::Quad& quad,
@@ -1063,7 +1063,7 @@ void HarmonyVisualizerAudioProcessorEditor::fillCrossedChordEdgeSurface (
     fillVoiceTriangle (quad.fromB, quad.toB, true);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::fillConvexSurface (
+void VloomAudioProcessorEditor::fillConvexSurface (
     juce::Graphics& g,
     const IntervalSurface::Style& style,
     const IntervalSurface::Quad& quad)
@@ -1131,7 +1131,7 @@ void HarmonyVisualizerAudioProcessorEditor::fillConvexSurface (
 }
 
 // リボン上の位置 tNorm（0=始点コード辺, 1=終点コード辺）での色：和声補間 → 空気遠近法
-juce::Colour HarmonyVisualizerAudioProcessorEditor::getSurfaceColour (
+juce::Colour VloomAudioProcessorEditor::getSurfaceColour (
     const IntervalSurface::Style& style,
     float tNorm,
     float alpha) const
@@ -1142,7 +1142,7 @@ juce::Colour HarmonyVisualizerAudioProcessorEditor::getSurfaceColour (
     return applyAerialPerspective (harmonic, zAtT, juce::jlimit (0.0f, 1.0f, alpha), style.aerialResistance);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::fillSurfaceWithAurora (
+void VloomAudioProcessorEditor::fillSurfaceWithAurora (
     juce::Graphics& g,
     const IntervalSurface::Style& style,
     const juce::Path& shapePath,
@@ -1188,7 +1188,7 @@ void HarmonyVisualizerAudioProcessorEditor::fillSurfaceWithAurora (
     g.fillPath (shapePath);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawSingleVoiceLeadingThread (
+void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     juce::Graphics& g,
     const VoiceLeadingConnection& conn,
     float fromZ,
@@ -1376,7 +1376,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawSingleVoiceLeadingThread (
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
+void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 {
     const auto& chordState = chordDetector.getCurrentChordState();
     // 離鍵時も最前面コード全体のアルファは 1.0f を維持し、1つ奥の世代より薄くなる逆転現象を防ぐ
@@ -1461,7 +1461,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawForegroundChordLayer (juce::Grap
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawChordRingAndPolygon (
+void VloomAudioProcessorEditor::drawChordRingAndPolygon (
     juce::Graphics& g,
     const ChordEvent& chord,
     float effectiveAlpha,
@@ -1627,7 +1627,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawChordRingAndPolygon (
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::resized()
+void VloomAudioProcessorEditor::resized()
 {
     drawingArea = getLocalBounds().toFloat().reduced (0.0f);
     
@@ -1659,7 +1659,7 @@ void HarmonyVisualizerAudioProcessorEditor::resized()
     updateSettingsModalLayout();
 }
 
-void HarmonyVisualizerAudioProcessorEditor::syncSettingsFromProcessor()
+void VloomAudioProcessorEditor::syncSettingsFromProcessor()
 {
     const int historySize = audioProcessor.getMaxHistorySize();
     const double quantizeMs = audioProcessor.getQuantizeWindowMs();
@@ -1704,7 +1704,7 @@ namespace
     constexpr int kSettingsExpandedContentHeight  = kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsContentBottomPad; // 321
 }
 
-juce::Rectangle<float> HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::getLayersHeaderBounds() const noexcept
+juce::Rectangle<float> VloomAudioProcessorEditor::SettingsContentComponent::getLayersHeaderBounds() const noexcept
 {
     const float w = static_cast<float> (getWidth());
     return juce::Rectangle<float> (8.0f,
@@ -1713,7 +1713,7 @@ juce::Rectangle<float> HarmonyVisualizerAudioProcessorEditor::SettingsContentCom
                                    static_cast<float> (kSettingsLayersHeaderH));
 }
 
-void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::setExpanded (bool shouldExpand)
+void VloomAudioProcessorEditor::SettingsContentComponent::setExpanded (bool shouldExpand)
 {
     if (expanded == shouldExpand)
         return;
@@ -1722,7 +1722,7 @@ void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::setExpande
     repaint();
 }
 
-void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics& g)
+void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics& g)
 {
     const float contentX = static_cast<float> (kSettingsLeftPad);
     const float contentW = static_cast<float> (getWidth() - kSettingsLeftPad - kSettingsRightPad);
@@ -1785,7 +1785,7 @@ void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::paint (juc
     g.strokePath (chevron, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::mouseMove (const juce::MouseEvent& event)
+void VloomAudioProcessorEditor::SettingsContentComponent::mouseMove (const juce::MouseEvent& event)
 {
     const bool hovered = getLayersHeaderBounds().contains (event.position);
     if (hovered != isLayersHeaderHovered)
@@ -1797,7 +1797,7 @@ void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::mouseMove 
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::mouseExit (const juce::MouseEvent& event)
+void VloomAudioProcessorEditor::SettingsContentComponent::mouseExit (const juce::MouseEvent& event)
 {
     juce::ignoreUnused (event);
     if (isLayersHeaderHovered)
@@ -1808,13 +1808,13 @@ void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::mouseExit 
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::SettingsContentComponent::mouseDown (const juce::MouseEvent& event)
+void VloomAudioProcessorEditor::SettingsContentComponent::mouseDown (const juce::MouseEvent& event)
 {
     if (getLayersHeaderBounds().contains (event.position) && onToggleDisplayLayers)
         onToggleDisplayLayers();
 }
 
-void HarmonyVisualizerAudioProcessorEditor::setSettingsModalOpen (bool shouldOpen)
+void VloomAudioProcessorEditor::setSettingsModalOpen (bool shouldOpen)
 {
     if (isSettingsModalOpen == shouldOpen)
         return;
@@ -1827,7 +1827,7 @@ void HarmonyVisualizerAudioProcessorEditor::setSettingsModalOpen (bool shouldOpe
     repaint();
 }
 
-void HarmonyVisualizerAudioProcessorEditor::updateSettingsModalLayout()
+void VloomAudioProcessorEditor::updateSettingsModalLayout()
 {
     const float w = static_cast<float> (getWidth());
     const float h = static_cast<float> (getHeight());
@@ -1905,7 +1905,7 @@ void HarmonyVisualizerAudioProcessorEditor::updateSettingsModalLayout()
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawSettingsGearButton (juce::Graphics& g)
+void VloomAudioProcessorEditor::drawSettingsGearButton (juce::Graphics& g)
 {
     // ドロワー展開時はヘッダー右上の閉じる（×）ボタンにスムーズにバトンタッチする
     const float visibilityAlpha = juce::jlimit (0.0f, 1.0f, 1.0f - settingsModalAlpha * 1.4f);
@@ -1954,7 +1954,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawSettingsGearButton (juce::Graphi
     g.fillPath (gearPath);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
+void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
 {
     const float a = juce::jlimit (0.0f, 1.0f, settingsModalAlpha);
 
@@ -2030,7 +2030,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawSettingsModalOverlay (juce::Grap
                                               28.0f);
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
     g.setColour (juce::Colour (0xff94a3b8).withAlpha (a));
-    const juce::String versionTitle = "MeLoom v" + juce::String (ProjectInfo::versionString);
+    const juce::String versionTitle = "VLOOM v" + juce::String (ProjectInfo::versionString);
     g.drawText (versionTitle, aboutBounds.withHeight (14.0f), juce::Justification::centredLeft, false);
 
     g.setFont (juce::FontOptions (9.5f));
@@ -2043,7 +2043,7 @@ void HarmonyVisualizerAudioProcessorEditor::drawSettingsModalOverlay (juce::Grap
     g.drawText (buildInfo, aboutBounds.withTrimmedTop (14.0f), juce::Justification::centredLeft, false);
 }
 
-void HarmonyVisualizerAudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
+void VloomAudioProcessorEditor::mouseDown (const juce::MouseEvent& event)
 {
     const juce::Point<float> pos = event.position;
 
@@ -2062,7 +2062,7 @@ void HarmonyVisualizerAudioProcessorEditor::mouseDown (const juce::MouseEvent& e
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::mouseMove (const juce::MouseEvent& event)
+void VloomAudioProcessorEditor::mouseMove (const juce::MouseEvent& event)
 {
     const juce::Point<float> pos = event.position;
     const bool newGearHover = !isSettingsModalOpen && gearButtonBounds.contains (pos);
@@ -2079,7 +2079,7 @@ void HarmonyVisualizerAudioProcessorEditor::mouseMove (const juce::MouseEvent& e
     }
 }
 
-void HarmonyVisualizerAudioProcessorEditor::mouseExit (const juce::MouseEvent& event)
+void VloomAudioProcessorEditor::mouseExit (const juce::MouseEvent& event)
 {
     juce::ignoreUnused (event);
     if (isGearButtonHovered || isCloseButtonHovered)

@@ -1,6 +1,6 @@
-# MeLoom
+# VLOOM
 
-**MeLoom** は、MIDI 入力された和音・単音を五度圏（Circle of Fifths）上に配置し、リアルタイムに幾何学的な図形として可視化するオーディオプラグイン／スタンドアロンアプリケーションです。
+**VLOOM** は、MIDI 入力された和音・単音を五度圏（Circle of Fifths）上に配置し、リアルタイムに幾何学的な図形として可視化するオーディオプラグイン／スタンドアロンアプリケーションです。
 
 従来のコードネーム表示に依存せず、ピッチクラス間のインターバル距離や和音の幾何学的対称性を直感的に把握できます。
 
@@ -33,20 +33,20 @@ macOS の Xcode コマンドラインツール（`xcodebuild`）を使用して�
 
 ```sh
 # Debug ビルド
-xcodebuild -project Builds/MacOSX/HarmonyVisualizer.xcodeproj \
-  -scheme "HarmonyVisualizer - Standalone Plugin" \
+xcodebuild -project Builds/MacOSX/VLOOM.xcodeproj \
+  -scheme "VLOOM - Standalone Plugin" \
   -configuration Debug build
 
 # アプリの起動
-open "Builds/MacOSX/build/Debug/MeLoom(Debug).app"
+open "Builds/MacOSX/build/Debug/VLOOM(Debug).app"
 ```
 
 ### 2. VST3 プラグインのビルド
 
 ```sh
 # VST3 プラグインのビルド
-xcodebuild -project Builds/MacOSX/HarmonyVisualizer.xcodeproj \
-  -scheme "HarmonyVisualizer - VST3" \
+xcodebuild -project Builds/MacOSX/VLOOM.xcodeproj \
+  -scheme "VLOOM - VST3" \
   -configuration Debug build
 ```
 
