@@ -213,6 +213,11 @@ private:
     void drawForegroundChordLayer (juce::Graphics& g);
     void drawChordRingAndPolygon (juce::Graphics& g, const ChordEvent& chord, float effectiveAlpha, bool isForeground);
 
+    /**
+     * 発光インパルス（0.0f〜1.0f）に応じて OKLab 明度上昇と微かな白混色を適用した色を返す
+     */
+    juce::Colour applyGlowImpulse (juce::Colour base, float impulse) const noexcept;
+
     // 設定パネル（右上歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
     void drawSettingsGearButton (juce::Graphics& g);
     void drawSettingsModalOverlay (juce::Graphics& g);
@@ -320,6 +325,12 @@ private:
         std::vector<VoiceLeadingConnection> connections;
     };
     MultiGenVoiceLeadingCache voiceLeadingCache;
+
+    // 打鍵・コード確定時の発光インパルス＆指数減衰エンベロープ（60Hz timerCallback で更新）
+    std::array<float, 12> noteAttackImpulse {};
+    std::array<bool, 12> prevSoundingState {};
+    float chordAttackImpulse { 0.0f };
+    double lastTimerTimeMs { 0.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VloomAudioProcessorEditor)
 };

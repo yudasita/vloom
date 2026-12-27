@@ -21,12 +21,15 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     {
         ChordEvent newChord = ChordEvent::fromMidiNotes (notes);
         chordHistory.pushChord (std::move (newChord));
+        chordAttackImpulse = 1.0f;
     });
 
     // 後踏みペダリング（シンコペーション・ペダル）による残響音パージ時の最新コード更新コールバック
     chordDetector.setUpdateChordCallback ([this] (const std::vector<int>& notes)
     {
         chordHistory.updateLatestChord (ChordEvent::fromMidiNotes (notes));
+        // アルペジオ追加等の更新時は過剰な明滅を避けるため控えめに持ち上げる
+        chordAttackImpulse = std::max (chordAttackImpulse, 0.35f);
     });
 
     auto configureSlider = [this] (juce::Slider& slider,
@@ -137,10 +140,30 @@ VloomAudioProcessorEditor::~VloomAudioProcessorEditor()
 void VloomAudioProcessorEditor::timerCallback()
 {
     const double currentTimeMs = juce::Time::getMillisecondCounterHiRes();
+    float dtSec = 0.0f;
+    if (lastTimerTimeMs > 0.0)
+        dtSec = juce::jlimit (0.0f, 0.1f, static_cast<float> ((currentTimeMs - lastTimerTimeMs) * 0.001));
+    lastTimerTimeMs = currentTimeMs;
 
     if (audioProcessor.getSettingsRevision() != lastSyncedSettingsRevision)
     {
         syncSettingsFromProcessor();
+    }
+
+    // 既存の発光インパルスをフレームレート非依存で指数減衰させる
+    // （この後のイベント処理で再トリガーされた場合はピーク値をそのまま描画フレームへ残す）
+    const float noteDecayFactor  = std::exp (-dtSec / 0.11f);
+    const float chordDecayFactor = std::exp (-dtSec / 0.10f);
+
+    chordAttackImpulse *= chordDecayFactor;
+    if (chordAttackImpulse < 0.005f)
+        chordAttackImpulse = 0.0f;
+
+    for (size_t i = 0; i < noteAttackImpulse.size(); ++i)
+    {
+        noteAttackImpulse[i] *= noteDecayFactor;
+        if (noteAttackImpulse[i] < 0.005f)
+            noteAttackImpulse[i] = 0.0f;
     }
 
     // ロックフリーFIFOから未読イベントを取り出してコード境界判定エンジンへ渡す
@@ -150,6 +173,16 @@ void VloomAudioProcessorEditor::timerCallback()
     });
 
     chordDetector.update (currentTimeMs);
+
+    // 各ピッチクラスの発音開始エッジ（false -> true）を検出して打鍵インパルスを立てる（高速再打鍵対応）
+    for (int i = 0; i < 12; ++i)
+    {
+        const auto idx = static_cast<size_t> (i);
+        const bool isSounding = chordDetector.isCircleIndexSounding (i);
+        if (isSounding && ! prevSoundingState[idx])
+            noteAttackImpulse[idx] = 1.0f;
+        prevSoundingState[idx] = isSounding;
+    }
 
     // コード履歴キューのアニメーション更新
     chordHistory.updateAnimation (0.2f);
@@ -1190,7 +1223,8 @@ void VloomAudioProcessorEditor::fillSurfaceWithAurora (
     if (! style.isLatestTransition || fill.sheenRadius <= 4.0f)
         return;
 
-    const float sheenAlpha = juce::jlimit (0.0f, 1.0f, kSheenAlphaScale * std::max (fill.alphaStart, fill.alphaEnd));
+    const float sheenBoost = 1.0f + 0.65f * chordAttackImpulse;
+    const float sheenAlpha = juce::jlimit (0.0f, 0.72f, kSheenAlphaScale * sheenBoost * std::max (fill.alphaStart, fill.alphaEnd));
     if (sheenAlpha < 0.003f)
         return;
 
@@ -1317,9 +1351,17 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         rawEndColour   = HarmonicColour::interpolateLab (rawEndColour,   tint->second.colTo,   kLineRibbonTintMix);
     }
 
-    const float finalFromAlpha = juce::jlimit (0.0f, 1.0f, fromAlpha * alphaBoost);
-    const float finalToAlpha   = juce::jlimit (0.0f, 1.0f, toAlpha   * alphaBoost);
-    const float strokeWidth    = std::max (0.75f, baseThickness * thicknessMultiplier);
+    const float attackImp = isLatestTransition ? chordAttackImpulse : 0.0f;
+    if (attackImp > 0.001f)
+    {
+        rawStartColour = applyGlowImpulse (rawStartColour, attackImp * 0.65f);
+        rawEndColour   = applyGlowImpulse (rawEndColour,   attackImp * 0.65f);
+    }
+
+    const float attackAlphaBoost = 1.0f + 0.25f * attackImp;
+    const float finalFromAlpha = juce::jlimit (0.0f, 1.0f, fromAlpha * alphaBoost * attackAlphaBoost);
+    const float finalToAlpha   = juce::jlimit (0.0f, 1.0f, toAlpha   * alphaBoost * attackAlphaBoost);
+    const float strokeWidth    = std::max (0.75f, baseThickness * thicknessMultiplier * (1.0f + 0.22f * attackImp));
 
     // 始点（奥 fromZ）から終点（手前 toZ）へ OKLCH 補間＋深度に応じた空気遠近法を事前サンプルし、
     // 多層ブルーム全体で同じ知覚グラデーションを共有する
@@ -1388,12 +1430,16 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     const float toCoreSharpness   = std::max (0.04f, 1.0f - toBlur   * 0.88f);
 
     // 芯線の白飛びを抑え、元の色彩（調和カラー）の深みを主体に残す上品なハイライト
-    const juce::Colour coreRawStart = HarmonicColour::interpolateLab (
-        rawStartColour, juce::Colours::white, 0.35f * (1.0f - fromFog * 0.6f));
-    const juce::Colour coreRawEnd = HarmonicColour::interpolateLab (
-        rawEndColour, juce::Colours::white, 0.38f * (1.0f - toFog * 0.6f));
-    const float coreAlphaFrom = finalFromAlpha * 0.82f * fromCoreSharpness;
-    const float coreAlphaTo   = finalToAlpha   * 0.90f * toCoreSharpness;
+    const juce::Colour coreRawStart = applyGlowImpulse (
+        HarmonicColour::interpolateLab (
+            rawStartColour, juce::Colours::white, 0.35f * (1.0f - fromFog * 0.6f)),
+        attackImp * 0.45f);
+    const juce::Colour coreRawEnd = applyGlowImpulse (
+        HarmonicColour::interpolateLab (
+            rawEndColour, juce::Colours::white, 0.38f * (1.0f - toFog * 0.6f)),
+        attackImp * 0.45f);
+    const float coreAlphaFrom = juce::jlimit (0.0f, 1.0f, finalFromAlpha * (0.82f + 0.14f * attackImp) * fromCoreSharpness);
+    const float coreAlphaTo   = juce::jlimit (0.0f, 1.0f, finalToAlpha   * (0.90f + 0.10f * attackImp) * toCoreSharpness);
 
     const juce::ColourGradient coreGrad = makePerceptualGradient (
         pFrom,
@@ -1412,10 +1458,25 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     // Layer 6: 端点（音ノードとの接続部）の結合グロー
     if (isLatestTransition)
     {
-        const float dotGlowRadius = strokeWidth * 1.35f;
-        g.setColour (threadBaseColours.back().withMultipliedAlpha (finalToAlpha * 0.32f));
+        const float dotGlowRadius = strokeWidth * (1.35f + 0.25f * attackImp);
+        const float dotGlowAlpha  = juce::jlimit (0.0f, 1.0f, finalToAlpha * (0.32f + 0.22f * attackImp));
+        g.setColour (threadBaseColours.back().withMultipliedAlpha (dotGlowAlpha));
         g.fillEllipse (pTo.x - dotGlowRadius, pTo.y - dotGlowRadius, dotGlowRadius * 2.0f, dotGlowRadius * 2.0f);
     }
+}
+
+juce::Colour VloomAudioProcessorEditor::applyGlowImpulse (juce::Colour base, float impulse) const noexcept
+{
+    const float imp = juce::jlimit (0.0f, 1.0f, impulse);
+    if (imp <= 0.001f)
+        return base;
+
+    HarmonicColour::OkLab lab = HarmonicColour::toOkLab (base);
+    lab.L = juce::jlimit (0.0f, 1.0f, lab.L + 0.14f * imp);
+    const float baseAlpha = base.getFloatAlpha();
+    const juce::Colour boosted = HarmonicColour::fromOkLab (lab, baseAlpha);
+    return HarmonicColour::interpolateLab (boosted, juce::Colours::white, 0.22f * imp)
+               .withAlpha (baseAlpha);
 }
 
 void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
@@ -1448,19 +1509,22 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
         const bool isInChord  = foregroundChord.hasCircleIndex (i);
         const bool isSounding = chordDetector.isCircleIndexSounding (i);
         const bool isBass     = (i == foregroundChord.bassCircleIndex);
+        const float noteImp   = isSounding ? noteAttackImpulse[static_cast<size_t> (i)] : 0.0f;
 
         if (isSounding)
         {
-            const juce::Colour glowBase = isBass ? pointColour_root : juce::Colour (0xff38bdf8);
+            const juce::Colour glowBase = applyGlowImpulse (isBass ? pointColour_root : juce::Colour (0xff38bdf8), noteImp);
 
             // リング上の頂点ポイントに発音中の光彩オーラを付与（音名ラベル非表示時でも維持）
             const auto ringPt = projection.projectCircleIndex (i, 0.0f, 1.0f);
-            const float ptHaloRadius = pitchPoint_radius * 2.6f;
+            const float ptHaloRadius = pitchPoint_radius * (2.6f + 1.0f * noteImp);
+            const float ptHaloAlpha0 = juce::jlimit (0.0f, 1.0f, 0.45f + 0.30f * noteImp);
+            const float ptHaloAlpha1 = juce::jlimit (0.0f, 1.0f, 0.20f + 0.16f * noteImp);
             juce::ColourGradient ptGlow (
-                glowBase.withAlpha (0.45f), ringPt.x, ringPt.y,
-                glowBase.withAlpha (0.0f),  ringPt.x + ptHaloRadius, ringPt.y,
+                glowBase.withAlpha (ptHaloAlpha0), ringPt.x, ringPt.y,
+                glowBase.withAlpha (0.0f),         ringPt.x + ptHaloRadius, ringPt.y,
                 true);
-            ptGlow.addColour (0.45, glowBase.withAlpha (0.20f));
+            ptGlow.addColour (0.45, glowBase.withAlpha (ptHaloAlpha1));
             g.setGradientFill (ptGlow);
             g.fillEllipse (ringPt.x - ptHaloRadius, ringPt.y - ptHaloRadius, ptHaloRadius * 2.0f, ptHaloRadius * 2.0f);
         }
@@ -1477,14 +1541,16 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
         if (isSounding)
         {
             // 現在押鍵中（またはペダル保持中）のアクティブ音：外周ネオングロー＋太字ハイライト
-            const juce::Colour glowBase = isBass ? pointColour_root : juce::Colour (0xff38bdf8);
+            const juce::Colour glowBase = applyGlowImpulse (isBass ? pointColour_root : juce::Colour (0xff38bdf8), noteImp);
 
-            const float glowRadius = labelCircle_size * 0.62f;
+            const float glowRadius = labelCircle_size * (0.62f + 0.20f * noteImp);
+            const float labelGlowAlpha0 = juce::jlimit (0.0f, 1.0f, 0.36f + 0.26f * noteImp);
+            const float labelGlowAlpha1 = juce::jlimit (0.0f, 1.0f, 0.16f + 0.14f * noteImp);
             juce::ColourGradient labelGlow (
-                glowBase.withAlpha (0.36f), p.x, p.y,
-                glowBase.withAlpha (0.0f),  p.x + glowRadius, p.y,
+                glowBase.withAlpha (labelGlowAlpha0), p.x, p.y,
+                glowBase.withAlpha (0.0f),            p.x + glowRadius, p.y,
                 true);
-            labelGlow.addColour (0.45, glowBase.withAlpha (0.16f));
+            labelGlow.addColour (0.45, glowBase.withAlpha (labelGlowAlpha1));
             g.setGradientFill (labelGlow);
             g.fillEllipse (p.x - glowRadius, p.y - glowRadius, glowRadius * 2.0f, glowRadius * 2.0f);
 
@@ -1584,8 +1650,10 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
             const juce::Colour baseIntervalCol = getIntervalColour (dist, 1.0f);
 
             float lineAlpha = effectiveAlpha;
-            // 最前面コードは発光ブルームを付加せず、線幅のみ適度に太くしてクリーンに際立たせる
-            float lineThickness = isForeground ? (defaultLineThickness * 1.35f) : defaultLineThickness;
+            // 最前面コードは定常時はクリーンな線幅を維持し、確定瞬間のみ発光インパルスで一瞬際立たせる
+            float lineThickness = isForeground
+                ? (defaultLineThickness * 1.35f * (1.0f + 0.25f * chordAttackImpulse))
+                : defaultLineThickness;
             float aerialResistance = 0.0f;
 
             if (!isForeground)
@@ -1636,7 +1704,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
                 ? lineAlpha
                 : lineAlpha * (1.0f - dofBlur * 0.62f);
             const juce::Colour finalLineCol = isForeground
-                ? getIntervalColour (dist, coreLineAlpha)
+                ? applyGlowImpulse (getIntervalColour (dist, coreLineAlpha), chordAttackImpulse)
                 : applyAerialPerspective (baseIntervalCol, z, coreLineAlpha, aerialResistance);
 
             g.setColour (finalLineCol);
@@ -1657,13 +1725,15 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
             g.fillEllipse (startPoint.x - bokehRadius, startPoint.y - bokehRadius, bokehRadius * 2.0f, bokehRadius * 2.0f);
         }
 
+        const float perNoteImp = (idxA >= 0 && idxA < 12) ? noteAttackImpulse[static_cast<size_t> (idxA)] : 0.0f;
+        const float noteImp = isForeground ? std::max (chordAttackImpulse * 0.7f, perNoteImp) : 0.0f;
         const float ptCoreAlpha = isForeground ? effectiveAlpha : effectiveAlpha * (1.0f - dofBlur * 0.48f);
         const juce::Colour finalPtColour = isForeground
-            ? rawPtColour.withMultipliedAlpha (ptCoreAlpha)
+            ? applyGlowImpulse (rawPtColour.withMultipliedAlpha (ptCoreAlpha), noteImp)
             : applyAerialPerspective (rawPtColour, z, ptCoreAlpha, ptResistance);
 
-        // 最前面の頂点ノードも光彩を乗せず、太くなった線幅に合わせて少しだけ大きく描画
-        const float drawPtRadius = isForeground ? (ptRadius * 1.20f) : ptRadius;
+        // 最前面の頂点ノードも定常時はクリーンに保ち、打鍵／確定インパルス時のみ一時的に拡大・増光
+        const float drawPtRadius = isForeground ? (ptRadius * 1.20f * (1.0f + 0.22f * noteImp)) : ptRadius;
         g.setColour (finalPtColour);
         g.fillEllipse (startPoint.x - drawPtRadius, startPoint.y - drawPtRadius, drawPtRadius * 2.0f, drawPtRadius * 2.0f);
     }
