@@ -15,6 +15,7 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
     setSize (400, 400);
+    setLookAndFeel (&themeLookAndFeel);
 
     // 新コード確定時の履歴キュー追加コールバック
     chordDetector.setNewChordCallback ([this] (const std::vector<int>& notes)
@@ -208,6 +209,7 @@ VloomAudioProcessorEditor::~VloomAudioProcessorEditor()
 {
     stopTimer();
     settingsViewport.setViewedComponent (nullptr, false);
+    setLookAndFeel (nullptr);
 }
 
 //==============================================================================
@@ -1626,9 +1628,10 @@ void VloomAudioProcessorEditor::fillSurfaceWithAurora (
         return;
 
     const juce::Colour baseMidCol = getSurfaceColour (style, fill.tMid, 1.0f);
+    const juce::Colour sheenMixTarget = activeTheme.isLight ? activeTheme.accent : juce::Colours::white;
     const juce::Colour midCol = applyGlowImpulse (
         HarmonicColour::interpolateLab (
-            baseMidCol, juce::Colours::white, kSheenWhiteMix * (1.0f - 0.70f * attackImp)),
+            baseMidCol, sheenMixTarget, kSheenWhiteMix * (activeTheme.isLight ? 0.45f : 1.0f) * (1.0f - 0.70f * attackImp)),
         attackImp * 0.95f);
     const juce::Point<float> rimPt = fill.sheenCenter + juce::Point<float> (fill.sheenRadius, 0.0f);
     juce::ColourGradient radialSheen (
@@ -1688,7 +1691,8 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         {
             const int dist = juce::jlimit (1, 6, conn.circleDistance);
             outStart = activeTheme.intervalColours[static_cast<size_t> (dist)];
-            outEnd   = HarmonicColour::interpolateLab (outStart, juce::Colours::white, 0.16f);
+            outEnd   = HarmonicColour::interpolateLab (
+                outStart, activeTheme.isLight ? activeTheme.pointRoot : juce::Colours::white, 0.16f);
         }
     };
 
@@ -1845,15 +1849,19 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     const float fromCoreSharpness = std::max (0.04f, 1.0f - fromBlur * 0.88f);
     const float toCoreSharpness   = std::max (0.04f, 1.0f - toBlur   * 0.88f);
 
-    // 芯線の白飛びを抑え、元の色彩（調和カラー）の深みを主体に残す上品なハイライト
-    const juce::Colour coreRawStart = applyGlowImpulse (
-        HarmonicColour::interpolateLab (
-            rawStartColour, juce::Colours::white, 0.28f * (1.0f - fromFog * 0.6f)),
-        attackImp * 0.45f);
-    const juce::Colour coreRawEnd = applyGlowImpulse (
-        HarmonicColour::interpolateLab (
-            rawEndColour, juce::Colours::white, 0.30f * (1.0f - toFog * 0.6f)),
-        attackImp * 0.45f);
+    // 芯線の白飛びを抑え、元の色彩（調和カラー）の深みを主体に残す上品なハイライト（ライト背景では白混色を避け鮮明さを保つ）
+    const juce::Colour coreRawStart = activeTheme.isLight
+        ? applyGlowImpulse (rawStartColour, attackImp * 0.45f)
+        : applyGlowImpulse (
+            HarmonicColour::interpolateLab (
+                rawStartColour, juce::Colours::white, 0.28f * (1.0f - fromFog * 0.6f)),
+            attackImp * 0.45f);
+    const juce::Colour coreRawEnd = activeTheme.isLight
+        ? applyGlowImpulse (rawEndColour, attackImp * 0.45f)
+        : applyGlowImpulse (
+            HarmonicColour::interpolateLab (
+                rawEndColour, juce::Colours::white, 0.30f * (1.0f - toFog * 0.6f)),
+            attackImp * 0.45f);
     const float coreAlphaFrom = juce::jlimit (0.0f, 1.0f, finalFromAlpha * (0.82f + 0.18f * attackImp) * fromCoreSharpness);
     const float coreAlphaTo   = juce::jlimit (0.0f, 1.0f, finalToAlpha   * (0.90f + 0.10f * attackImp) * toCoreSharpness);
 
@@ -1912,11 +1920,22 @@ juce::Colour VloomAudioProcessorEditor::applyGlowImpulse (juce::Colour base, flo
         return base;
 
     HarmonicColour::OkLab lab = HarmonicColour::toOkLab (base);
-    // 白飛びさせず、元の色相・彩度を押し出しながら明度を上げる
-    lab.L = std::max (lab.L, std::min (0.90f, lab.L + 0.18f * imp));
-    const float chromaBoost = 1.0f + 0.55f * imp;
-    lab.a *= chromaBoost;
-    lab.b *= chromaBoost;
+    if (activeTheme.isLight)
+    {
+        // ライト背景では彩度を上げつつ明度をわずかに引き締めて鮮やかに際立たせる
+        lab.L = std::min (lab.L, std::max (0.30f, lab.L - 0.14f * imp));
+        const float chromaBoost = 1.0f + 0.45f * imp;
+        lab.a *= chromaBoost;
+        lab.b *= chromaBoost;
+    }
+    else
+    {
+        // 白飛びさせず、元の色相・彩度を押し出しながら明度を上げる
+        lab.L = std::max (lab.L, std::min (0.90f, lab.L + 0.18f * imp));
+        const float chromaBoost = 1.0f + 0.55f * imp;
+        lab.a *= chromaBoost;
+        lab.b *= chromaBoost;
+    }
     return HarmonicColour::fromOkLab (lab, base.getFloatAlpha());
 }
 
@@ -2037,12 +2056,15 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
     // 1. 深度 Z における五度圏リング（空気遠近＋被写界深度により奥のリングほど柔らかくボケて霞む）
     if (audioProcessor.getShowGuides())
     {
+        const juce::Colour pastRingBase = activeTheme.isLight
+            ? activeTheme.circle.darker (0.10f)
+            : activeTheme.circle.brighter (0.08f);
         const float minRingAlpha = chord.isRetiring ? 0.0f : 0.10f;
         const float ringAlpha = isForeground ? 1.0f : juce::jlimit (minRingAlpha, 0.65f, effectiveAlpha * 0.78f);
         if (!isForeground && dofBlur > 0.05f)
         {
             const juce::Colour ringBlurCol = applyAerialPerspective (
-                activeTheme.circle.brighter (0.08f), z, ringAlpha * 0.38f * dofBlur, 0.15f);
+                pastRingBase, z, ringAlpha * 0.38f * dofBlur, 0.15f);
             g.setColour (ringBlurCol);
             g.drawEllipse (circleCenter.x - projectedRadius,
                            circleCenter.y - projectedRadius,
@@ -2054,7 +2076,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
         const float ringCoreAlpha = isForeground ? 1.0f : ringAlpha * (1.0f - dofBlur * 0.48f);
         const juce::Colour ringCol = isForeground
             ? activeTheme.circle
-            : applyAerialPerspective (activeTheme.circle.brighter (0.08f), z, ringCoreAlpha, 0.15f);
+            : applyAerialPerspective (pastRingBase, z, ringCoreAlpha, 0.15f);
         g.setColour (ringCol);
         g.drawEllipse (circleCenter.x - projectedRadius,
                        circleCenter.y - projectedRadius,
@@ -2291,6 +2313,11 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleComboBox (themeComboBox);
     styleComboBox (layoutModeComboBox);
 
+    themeLookAndFeel.setColour (juce::PopupMenu::backgroundColourId, activeTheme.drawerBackground);
+    themeLookAndFeel.setColour (juce::PopupMenu::textColourId, activeTheme.textPrimary);
+    themeLookAndFeel.setColour (juce::PopupMenu::highlightedBackgroundColourId, activeTheme.accent.withAlpha (activeTheme.isLight ? 0.24f : 0.30f));
+    themeLookAndFeel.setColour (juce::PopupMenu::highlightedTextColourId, activeTheme.textPrimary);
+
     settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, activeTheme.inactiveNote);
     settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
     settingsViewport.getVerticalScrollBar().setColour (juce::ScrollBar::backgroundColourId, juce::Colours::transparentBlack);
@@ -2301,7 +2328,7 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
 
     openReleaseButton.setColour (juce::TextButton::buttonColourId, activeTheme.accent.withAlpha (0.18f));
     openReleaseButton.setColour (juce::TextButton::buttonOnColourId, activeTheme.accent.withAlpha (0.30f));
-    openReleaseButton.setColour (juce::TextButton::textColourOffId, activeTheme.accent);
+    openReleaseButton.setColour (juce::TextButton::textColourOffId, activeTheme.isLight ? activeTheme.accent.darker (0.30f) : activeTheme.accent);
 
     resetSettingsButton.setColour (juce::TextButton::buttonColourId, buttonBg);
     resetSettingsButton.setColour (juce::TextButton::buttonOnColourId, activeTheme.drawerBorder);
@@ -2571,7 +2598,9 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
 
     const bool isCustomPreset = (currentPresetName == "Custom");
     g.setFont (juce::FontOptions (10.5f));
-    g.setColour (isCustomPreset ? palette.textSecondary : palette.accent);
+    g.setColour (isCustomPreset
+        ? palette.textSecondary
+        : (palette.isLight ? palette.accent.darker (0.25f) : palette.accent));
     g.drawText (currentPresetName, presetsHeaderBounds, juce::Justification::centredRight, false);
 
     // セクション区切り線 ＆ 折りたたみ可能な視覚・詳細設定見出し
@@ -2801,7 +2830,7 @@ void VloomAudioProcessorEditor::drawSettingsGearButton (juce::Graphics& g)
         return;
 
     const float bgAlpha = (isGearButtonHovered ? 0.18f : 0.08f) * visibilityAlpha;
-    g.setColour (juce::Colours::white.withAlpha (bgAlpha));
+    g.setColour (activeTheme.textPrimary.withAlpha (bgAlpha));
     g.fillRoundedRectangle (gearButtonBounds, 6.0f);
 
     if (isGearButtonHovered)
@@ -2837,7 +2866,7 @@ void VloomAudioProcessorEditor::drawSettingsGearButton (juce::Graphics& g)
 
     const juce::Colour iconColour = (isGearButtonHovered
         ? activeTheme.textPrimary
-        : activeTheme.inactiveNote.brighter (0.25f)).withMultipliedAlpha (visibilityAlpha);
+        : (activeTheme.isLight ? activeTheme.inactiveNote.darker (0.18f) : activeTheme.inactiveNote.brighter (0.25f))).withMultipliedAlpha (visibilityAlpha);
     g.setColour (iconColour);
     g.fillPath (gearPath);
 
@@ -2866,7 +2895,9 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
 {
     const float a = juce::jlimit (0.0f, 1.0f, settingsModalAlpha);
 
-    const juce::Colour shadowColour  = activeTheme.background.darker (0.65f);
+    const juce::Colour shadowColour  = activeTheme.isLight
+        ? juce::Colour (0x36000000)
+        : activeTheme.background.darker (0.65f);
     const juce::Colour dividerColour = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.30f);
 
     // 1. ドロワー左外側のソフトドロップシャドウ（全画面暗転バックドロップは廃止し、ライブプレビュー性を維持）
@@ -2919,7 +2950,7 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
         g.setColour (activeTheme.textPrimary.withAlpha (0.14f * a));
         g.fillRoundedRectangle (modalCloseButtonBounds, 5.0f);
     }
-    g.setColour ((isCloseButtonHovered ? activeTheme.textPrimary.brighter (0.15f) : activeTheme.textSecondary).withAlpha (a));
+    g.setColour ((isCloseButtonHovered ? activeTheme.textPrimary : activeTheme.textSecondary).withAlpha (a));
     const juce::Point<float> closeCenter = modalCloseButtonBounds.getCentre();
     const float crossHalf = 4.5f;
     g.drawLine (closeCenter.x - crossHalf, closeCenter.y - crossHalf,

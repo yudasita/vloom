@@ -329,6 +329,7 @@ private:
     
     // 現在適用中のカラーテーマパレット（デフォルトは Dark Slate）
     Theme::Palette activeTheme { Theme::getTheme (Theme::ThemeId::DarkSlate) };
+    juce::LookAndFeel_V4 themeLookAndFeel;
 
     // 60Hz描画ループ高速化・ゼロアロケーション用キャッシュ
     std::vector<int> cachedForegroundNotes;

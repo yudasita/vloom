@@ -24,10 +24,11 @@ namespace Theme
         CyberpunkNeon = 1,
         ClassicMonochrome = 2,
         MidnightBlue = 3,
-        PastelKawaii = 4
+        PastelKawaii = 4,
+        MinimalWhite = 5
     };
 
-    inline constexpr int themeCount = 5;
+    inline constexpr int themeCount = 6;
 
     /** 1 テーマ分の完全カラーパレット */
     struct Palette
@@ -47,6 +48,7 @@ namespace Theme
         juce::Colour textPrimary;
         juce::Colour textSecondary;
         std::array<juce::Colour, 7> intervalColours;
+        bool isLight { false };
     };
 
     /** 整数のテーマ ID を有効範囲（0 .. themeCount - 1）へ丸める */
@@ -62,9 +64,10 @@ namespace Theme
         {
             case ThemeId::DarkSlate:         return "Dark Slate";
             case ThemeId::CyberpunkNeon:     return "Cyberpunk Neon";
-            case ThemeId::ClassicMonochrome: return "Pure Monochrome";
+            case ThemeId::ClassicMonochrome: return "Minimal Black";
             case ThemeId::MidnightBlue:      return "Midnight Blue";
             case ThemeId::PastelKawaii:      return "Pastel Kawaii";
+            case ThemeId::MinimalWhite:      return "Minimal White";
         }
 
         return "Dark Slate";
@@ -132,31 +135,61 @@ namespace Theme
                 };
 
             case ThemeId::PastelKawaii:
-                // ゆめかわナイト × マカロンパステル（ストロベリーピンク・ミント・ベビーブルー・ラベンダー）
+                // ピンク＆白メイン ＋ 水色アクセント（ライト背景のゆめかわパステル）
                 return {
-                    juce::Colour (0xff191324), // background（深いベリープラム）
-                    juce::Colour (0xff3a2c52), // circle（ふんわりバイオレットリング）
-                    juce::Colour (0x24ffd6ec), // guideGrid（ソフトシュガーピンク）
-                    juce::Colour (0xff866fa3), // inactiveNote（ダスティラベンダー）
-                    juce::Colour (0xff2c2040), // inactiveDot
-                    juce::Colour (0xffff85c0), // pointRoot（ストロベリーミルクピンク）
-                    juce::Colour (0xfffff5fa), // pointNormal（マシュマロホワイト）
-                    juce::Colour (0xff8ce6ff), // accent（ベビーラムネブルー）
-                    juce::Colour (0xffffb8df), // pivotStart（コットンキャンディピンク）
-                    juce::Colour (0xff9befff), // pivotEnd（パステルスカイ）
-                    juce::Colour (0xff211830), // drawerBackground（スイートプラム）
-                    juce::Colour (0xff564075), // drawerBorder（ラベンダーグレーズ）
-                    juce::Colour (0xfffff5fa), // textPrimary（クリームホワイト）
-                    juce::Colour (0xffcfaee8), // textSecondary（パステルライラック）
+                    juce::Colour (0xfffff6fa), // background（ミルキー桜ホワイト）
+                    juce::Colour (0xfff4bfd7), // circle（ふんわりパステルピンク）
+                    juce::Colour (0x40e078a8), // guideGrid（繊細なチェリーピンクガイド）
+                    juce::Colour (0xffb58da3), // inactiveNote（ソフトローズモーブ）
+                    juce::Colour (0xfff6dce8), // inactiveDot（淡いベビーピンク）
+                    juce::Colour (0xffff3d8b), // pointRoot（ストロベリーピンク）
+                    juce::Colour (0xfff472b6), // pointNormal（キャンディピンク）
+                    juce::Colour (0xff38bdf8), // accent（爽やかな水色アクセント）
+                    juce::Colour (0xff38bdf8), // pivotStart（水色）
+                    juce::Colour (0xffff6fb5), // pivotEnd（ピンク）
+                    juce::Colour (0xffffeff6), // drawerBackground（いちごミルクホワイト）
+                    juce::Colour (0xfff4b4d2), // drawerBorder（パステルピンクボーダー）
+                    juce::Colour (0xff4f243b), // textPrimary（ベリーチョコレート）
+                    juce::Colour (0xff9a6580), // textSecondary（ローズモーブ）
                     {
-                        juce::Colour (0xffff9ed2), // 0: 完全1度/8度（ピーチブロッサムピンク）
-                        juce::Colour (0xff8ce6ff), // 1: 完全5度/4度（ベビーラムネブルー）
-                        juce::Colour (0xffffea94), // 2: 長2度/短7度（レモンクリーム）
-                        juce::Colour (0xffc9a8ff), // 3: 短3度/長6度（ゆめかわラベンダー）
-                        juce::Colour (0xff8af2d4), // 4: 長3度/短6度（パステルミント）
-                        juce::Colour (0xffffb3a7), // 5: 短2度/長7度（アプリコットピーチ）
-                        juce::Colour (0xffff70b8)  // 6: トライトーン（キャンディベリーピンク）
-                    }
+                        juce::Colour (0xffff66ac), // 0: 完全1度/8度（ストロベリーピンク）
+                        juce::Colour (0xff38bdf8), // 1: 完全5度/4度（水色アクセント）
+                        juce::Colour (0xffff96c5), // 2: 長2度/短7度（チェリーブロッサム）
+                        juce::Colour (0xff56ccf2), // 3: 短3度/長6度（ラムネブルー）
+                        juce::Colour (0xffd580f0), // 4: 長3度/短6度（コットンライラック）
+                        juce::Colour (0xffff85a2), // 5: 短2度/長7度（ピーチピンク）
+                        juce::Colour (0xfff43f8e)  // 6: トライトーン（ビビッドベリーピンク）
+                    },
+                    true
+                };
+
+            case ThemeId::MinimalWhite:
+                // 純白背景 × 漆黒インクの超シンプル・ギャラリーミニマルモノクローム
+                return {
+                    juce::Colour (0xfffafafa), // background（ギャラリーホワイト）
+                    juce::Colour (0xffd4d4d8), // circle（ミニマルライトグレーリング）
+                    juce::Colour (0x2818181b), // guideGrid（繊細な黒ガイド）
+                    juce::Colour (0xffa1a1aa), // inactiveNote（ニュートラルグレー）
+                    juce::Colour (0xffe4e4e7), // inactiveDot（ソフトライトグレー）
+                    juce::Colour (0xff09090b), // pointRoot（漆黒インク）
+                    juce::Colour (0xff3f3f46), // pointNormal（ダークグラファイト）
+                    juce::Colour (0xff18181b), // accent（モノクロインク）
+                    juce::Colour (0xff18181b), // pivotStart
+                    juce::Colour (0xff71717a), // pivotEnd
+                    juce::Colour (0xfff4f4f5), // drawerBackground（オフホワイトパネル）
+                    juce::Colour (0xffd4d4d8), // drawerBorder（クリーンボーダー）
+                    juce::Colour (0xff09090b), // textPrimary（漆黒テキスト）
+                    juce::Colour (0xff71717a), // textSecondary（ミディアムグレー）
+                    {
+                        juce::Colour (0xff18181b), // 0: 完全1度/8度（漆黒インク）
+                        juce::Colour (0xff27272a), // 1: 完全5度/4度（チャコールブラック）
+                        juce::Colour (0xff52525b), // 2: 長2度/短7度（スレートグレー）
+                        juce::Colour (0xff3f3f46), // 3: 短3度/長6度（グラファイト）
+                        juce::Colour (0xff64646e), // 4: 長3度/短6度（ミディアムグレー）
+                        juce::Colour (0xff71717a), // 5: 短2度/長7度（アッシュグレー）
+                        juce::Colour (0xff09090b)  // 6: トライトーン（ディープブラック）
+                    },
+                    true
                 };
 
             case ThemeId::MidnightBlue:
