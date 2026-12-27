@@ -22,13 +22,15 @@ namespace Theme
     {
         DarkSlate = 0,
         WarmGraphite = 1,
-        ClassicMonochrome = 2,
-        MinimalBlack = 3,
-        MinimalWhite = 4,
-        PastelKawaii = 5
+        MineralSlate = 2,
+        CarbonEmber = 3,
+        ClassicMonochrome = 4,
+        MinimalBlack = 5,
+        MinimalWhite = 6,
+        PastelKawaii = 7
     };
 
-    inline constexpr int themeCount = 6;
+    inline constexpr int themeCount = 8;
 
     /** 1 テーマ分の完全カラーパレット */
     struct Palette
@@ -65,6 +67,8 @@ namespace Theme
         {
             case ThemeId::DarkSlate:         return "Dark Slate";
             case ThemeId::WarmGraphite:      return "Warm Graphite";
+            case ThemeId::MineralSlate:      return "Mineral Slate";
+            case ThemeId::CarbonEmber:       return "Carbon Ember";
             case ThemeId::ClassicMonochrome: return "Pure Monochrome";
             case ThemeId::MinimalBlack:      return "Minimal Black";
             case ThemeId::MinimalWhite:      return "Minimal White";
@@ -104,6 +108,62 @@ namespace Theme
                         juce::Colour (0xff6be082), // 4: 長3度/短6度（ミントグリーン）
                         juce::Colour (0xffff8552), // 5: 短2度/長7度（タンジェリンオレンジ）
                         juce::Colour (0xffff4d6d)  // 6: トライトーン（コーラルレッド）
+                    }
+                };
+
+            case ThemeId::MineralSlate:
+                // 青緑がかった鋼色スレート × マンダリンオレンジ＆エメラルドミント（パターン系DAWに馴染む配色）
+                return {
+                    juce::Colour (0xff232d33), // background（ミネラルブルーグレー）
+                    juce::Colour (0xff3d4d57), // circle（スレートスチールリング）
+                    juce::Colour (0x24b8d8e0), // guideGrid（繊細なシーフォームガイド）
+                    juce::Colour (0xff788e99), // inactiveNote（クールスレートグレー）
+                    juce::Colour (0xff2d3940), // inactiveDot
+                    juce::Colour (0xffff9636), // pointRoot（マンダリンオレンジ）
+                    juce::Colour (0xfff0f5f7), // pointNormal（クリアスノー）
+                    juce::Colour (0xff62e39a), // accent（エメラルドミント）
+                    juce::Colour (0xff62e39a), // pivotStart（エメラルドミント）
+                    juce::Colour (0xffff9636), // pivotEnd（マンダリンオレンジ）
+                    juce::Colour (0xff29343b), // drawerBackground（ピアノロールスレート）
+                    juce::Colour (0xff435560), // drawerBorder
+                    juce::Colour (0xfff2f6f8), // textPrimary
+                    juce::Colour (0xff96abb6), // textSecondary
+                    {
+                        juce::Colour (0xff62e39a), // 0: 完全1度/8度（エメラルドミント）
+                        juce::Colour (0xff63b8ff), // 1: 完全5度/4度（スティールブルー）
+                        juce::Colour (0xfff7d060), // 2: 長2度/短7度（ステップイエロー）
+                        juce::Colour (0xffb89cff), // 3: 短3度/長6度（パステルバイオレット）
+                        juce::Colour (0xff4de0cf), // 4: 長3度/短6度（アクアミント）
+                        juce::Colour (0xffff9636), // 5: 短2度/長7度（マンダリンオレンジ）
+                        juce::Colour (0xffff5c7c)  // 6: トライトーン（ビビッドコーラル）
+                    }
+                };
+
+            case ThemeId::CarbonEmber:
+                // ディープカーボンブラック × 鮮烈エンバーオレンジ＆モジュレーションライム（モジュラー系DAWに馴染む配色）
+                return {
+                    juce::Colour (0xff171719), // background（ディープカーボン）
+                    juce::Colour (0xff35353a), // circle（ダークカーボンリング）
+                    juce::Colour (0x22ff9a52), // guideGrid（微かなアンバーガイド）
+                    juce::Colour (0xff76767e), // inactiveNote（カーボングレー）
+                    juce::Colour (0xff242428), // inactiveDot
+                    juce::Colour (0xffff5c00), // pointRoot（エンバーオレンジ）
+                    juce::Colour (0xfff5f5f7), // pointNormal（ブライトホワイト）
+                    juce::Colour (0xffff5c00), // accent（エンバーオレンジ）
+                    juce::Colour (0xff1fd6ff), // pivotStart（エレクトリックシアン）
+                    juce::Colour (0xffff5c00), // pivotEnd（エンバーオレンジ）
+                    juce::Colour (0xff1f1f22), // drawerBackground（カーボンパネル）
+                    juce::Colour (0xff3e3e44), // drawerBorder
+                    juce::Colour (0xfff7f7f8), // textPrimary
+                    juce::Colour (0xff9a9aa3), // textSecondary
+                    {
+                        juce::Colour (0xff1fd6ff), // 0: 完全1度/8度（エレクトリックシアン）
+                        juce::Colour (0xff52a8ff), // 1: 完全5度/4度（モジュレーションブルー）
+                        juce::Colour (0xffffd426), // 2: 長2度/短7度（シグナルイエロー）
+                        juce::Colour (0xffc07aff), // 3: 短3度/長6度（ビビッドパープル）
+                        juce::Colour (0xff7ee000), // 4: 長3度/短6度（モジュレーションライム）
+                        juce::Colour (0xffff7b1c), // 5: 短2度/長7度（ファイアーオレンジ）
+                        juce::Colour (0xffff3864)  // 6: トライトーン（ピーククリムゾン）
                     }
                 };
 
