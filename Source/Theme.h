@@ -62,6 +62,18 @@ namespace Theme
         return juce::jlimit (0, themeCount - 1, raw);
     }
 
+    /** パレットから設定ドロワー内の標準コントロールラベル色を導出する */
+    inline juce::Colour getControlTextColour (const Palette& p) noexcept
+    {
+        return p.textPrimary.interpolatedWith (p.textSecondary, 0.30f);
+    }
+
+    /** パレットから設定ドロワー内のセクション区切り線色を導出する */
+    inline juce::Colour getDividerColour (const Palette& p) noexcept
+    {
+        return p.drawerBorder.interpolatedWith (p.drawerBackground, 0.30f);
+    }
+
     /** テーマ ID に対応する UI 表示名を返す */
     inline juce::String getThemeName (ThemeId id)
     {

@@ -226,6 +226,19 @@ juce::AudioProcessorEditor* VloomAudioProcessor::createEditor()
     return new VloomAudioProcessorEditor (*this);
 }
 
+void VloomAudioProcessor::setSettingProperty (const juce::Identifier& key, const juce::var& value)
+{
+    settingsState.setProperty (key, value, nullptr);
+    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+}
+
+void VloomAudioProcessor::setVisualSettingProperty (const juce::Identifier& key, const juce::var& value)
+{
+    settingsState.setProperty (key, value, nullptr);
+    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
+    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+}
+
 //==============================================================================
 int VloomAudioProcessor::getMaxHistorySize() const noexcept
 {
@@ -235,9 +248,7 @@ int VloomAudioProcessor::getMaxHistorySize() const noexcept
 
 void VloomAudioProcessor::setMaxHistorySize (int size)
 {
-    const int clamped = juce::jlimit (2, 16, size);
-    settingsState.setProperty ("maxHistorySize", clamped, nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("maxHistorySize", juce::jlimit (2, 16, size));
 }
 
 double VloomAudioProcessor::getQuantizeWindowMs() const noexcept
@@ -248,9 +259,7 @@ double VloomAudioProcessor::getQuantizeWindowMs() const noexcept
 
 void VloomAudioProcessor::setQuantizeWindowMs (double ms)
 {
-    const double clamped = juce::jlimit (15.0, 200.0, ms);
-    settingsState.setProperty ("quantizeWindowMs", clamped, nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setSettingProperty ("quantizeWindowMs", juce::jlimit (15.0, 200.0, ms));
 }
 
 double VloomAudioProcessor::getArpeggioThresholdMs() const noexcept
@@ -261,9 +270,7 @@ double VloomAudioProcessor::getArpeggioThresholdMs() const noexcept
 
 void VloomAudioProcessor::setArpeggioThresholdMs (double ms)
 {
-    const double clamped = juce::jlimit (100.0, 1200.0, ms);
-    settingsState.setProperty ("arpeggioThresholdMs", clamped, nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setSettingProperty ("arpeggioThresholdMs", juce::jlimit (100.0, 1200.0, ms));
 }
 
 const std::array<VloomAudioProcessor::DisplayPreset, 4>& VloomAudioProcessor::getDisplayPresets() noexcept
@@ -356,10 +363,7 @@ int VloomAudioProcessor::getLayoutMode() const noexcept
 
 void VloomAudioProcessor::setLayoutMode (int mode)
 {
-    const int clamped = juce::jlimit (0, 1, mode);
-    settingsState.setProperty ("layoutMode", clamped, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("layoutMode", juce::jlimit (0, 1, mode));
 }
 
 bool VloomAudioProcessor::getShowIntervalSurfaces() const noexcept
@@ -369,9 +373,7 @@ bool VloomAudioProcessor::getShowIntervalSurfaces() const noexcept
 
 void VloomAudioProcessor::setShowIntervalSurfaces (bool show)
 {
-    settingsState.setProperty ("showIntervalSurfaces", show, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("showIntervalSurfaces", show);
 }
 
 bool VloomAudioProcessor::getShowVoiceLeading() const noexcept
@@ -381,9 +383,7 @@ bool VloomAudioProcessor::getShowVoiceLeading() const noexcept
 
 void VloomAudioProcessor::setShowVoiceLeading (bool show)
 {
-    settingsState.setProperty ("showVoiceLeading", show, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("showVoiceLeading", show);
 }
 
 bool VloomAudioProcessor::getShowPastChords() const noexcept
@@ -393,9 +393,7 @@ bool VloomAudioProcessor::getShowPastChords() const noexcept
 
 void VloomAudioProcessor::setShowPastChords (bool show)
 {
-    settingsState.setProperty ("showPastChords", show, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("showPastChords", show);
 }
 
 bool VloomAudioProcessor::getShowGuides() const noexcept
@@ -405,9 +403,7 @@ bool VloomAudioProcessor::getShowGuides() const noexcept
 
 void VloomAudioProcessor::setShowGuides (bool show)
 {
-    settingsState.setProperty ("showGuides", show, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("showGuides", show);
 }
 
 bool VloomAudioProcessor::getShowNoteNames() const noexcept
@@ -417,9 +413,7 @@ bool VloomAudioProcessor::getShowNoteNames() const noexcept
 
 void VloomAudioProcessor::setShowNoteNames (bool show)
 {
-    settingsState.setProperty ("showNoteNames", show, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("showNoteNames", show);
 }
 
 bool VloomAudioProcessor::getShowGuideDots() const noexcept
@@ -429,9 +423,7 @@ bool VloomAudioProcessor::getShowGuideDots() const noexcept
 
 void VloomAudioProcessor::setShowGuideDots (bool show)
 {
-    settingsState.setProperty ("showGuideDots", show, nullptr);
-    settingsState.setProperty ("presetId", detectMatchingPresetId(), nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setVisualSettingProperty ("showGuideDots", show);
 }
 
 int VloomAudioProcessor::getThemeId() const noexcept
@@ -442,9 +434,7 @@ int VloomAudioProcessor::getThemeId() const noexcept
 
 void VloomAudioProcessor::setThemeId (int id)
 {
-    const int clamped = Theme::clampThemeId (id);
-    settingsState.setProperty ("themeId", clamped, nullptr);
-    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+    setSettingProperty ("themeId", Theme::clampThemeId (id));
 }
 
 void VloomAudioProcessor::resetSettingsToDefaults()
