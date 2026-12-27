@@ -53,49 +53,19 @@ jobs:
           fi
           echo "PROJUCER_BIN=${PROJUCER_BIN}" >> "${GITHUB_ENV}"
 
-      - name: Resolve JUCE module paths and resave .jucer
+      - name: Resolve JUCE module paths and resave VLOOM.jucer
         run: |
-          # リポジトリルートの *.jucer を動的に検出する（HarmonyVisualizer.jucer / VLOOM.jucer 等に非依存）
-          shopt -s nullglob
-          jucer_files=( *.jucer )
-          if [ "${#jucer_files[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly 1 .jucer file at repository root, found ${#jucer_files[@]}: ${jucer_files[*]}"
-            exit 1
-          fi
-          JUCER_FILE="${jucer_files[0]}"
-          echo "Detected .jucer file: ${JUCER_FILE}"
-
-          # .jucer を変更せずに JUCE モジュールパスを解決する:
+          # VLOOM.jucer を変更せずに JUCE モジュールパスを解決する:
           # 1. useGlobalPath="1" のモジュール向けに Projucer のグローバル検索パスを設定
           "${PROJUCER_BIN}" --set-global-search-path osx defaultJuceModulePath "${JUCE_DIR}/modules"
-          # 2. 将来 useGlobalPath="0" で /Applications/JUCE/modules 前提の相対パスが混在した場合にも
-          #    .jucer を書き換えずに解決できるよう、未配置時のみシンボリックリンクを作成
+          # 2. useGlobalPath="0" で /Applications/JUCE/modules 前提の相対パスが混在した場合にも
+          #    VLOOM.jucer を書き換えずに解決できるよう、未配置時のみシンボリックリンクを作成
           if [ ! -e /Applications/JUCE ]; then
             sudo ln -s "${JUCE_DIR}" /Applications/JUCE
           fi
 
-          # XCODE_MAC エクスポーターの targetFolder を取得（未指定時は Builds/MacOSX）
-          TARGET_FOLDER="$(python3 -c '
-          import sys, xml.etree.ElementTree as ET
-          tree = ET.parse(sys.argv[1])
-          node = tree.getroot().find("./EXPORTFORMATS/XCODE_MAC")
-          print(node.attrib.get("targetFolder", "Builds/MacOSX") if node is not None else "Builds/MacOSX")
-          ' "${JUCER_FILE}")"
-          echo "Detected Xcode targetFolder: ${TARGET_FOLDER}"
-
-          # --fix-missing-dependencies は付けず、コミット対象の .jucer を意図せず書き換えない
-          "${PROJUCER_BIN}" --resave "${PWD}/${JUCER_FILE}"
-
-          xcodeprojs=( "${TARGET_FOLDER}"/*.xcodeproj )
-          if [ "${#xcodeprojs[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly 1 .xcodeproj in ${TARGET_FOLDER}, found ${#xcodeprojs[@]}: ${xcodeprojs[*]}"
-            exit 1
-          fi
-          XCODEPROJ="${xcodeprojs[0]}"
-          echo "Detected .xcodeproj: ${XCODEPROJ}"
-
-          echo "TARGET_FOLDER=${TARGET_FOLDER}" >> "${GITHUB_ENV}"
-          echo "XCODEPROJ=${XCODEPROJ}" >> "${GITHUB_ENV}"
+          # --fix-missing-dependencies は付けず、コミット対象の VLOOM.jucer を意図せず書き換えない
+          "${PROJUCER_BIN}" --resave "${PWD}/VLOOM.jucer"
 
       - name: Build Standalone and VST3 (Debug)
         run: |
@@ -103,78 +73,27 @@ jobs:
           # コピー先ディレクトリ不在で失敗しないよう事前作成する
           mkdir -p "${HOME}/Library/Audio/Plug-Ins/VST3"
 
-          # xcodebuild -list -json から scheme 名を動的に導出する
-          # （" - All" があれば優先、無ければ " - Standalone Plugin" と " - VST3" を両方ビルド）
-          # bash 3.2 ではプロセス置換の失敗が set -e に伝播しないため、まず変数で受ける
-          SCHEME_OUTPUT="$(
-            xcodebuild -project "${XCODEPROJ}" -list -json | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          schemes = data.get("project", {}).get("schemes", [])
-          print(f"Available schemes: {schemes}", file=sys.stderr)
+          xcodebuild \
+            -project "Builds/MacOSX/VLOOM.xcodeproj" \
+            -scheme "VLOOM - All" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
 
-          all_schemes = [s for s in schemes if s.endswith(" - All")]
-          if all_schemes:
-              print(all_schemes[0])
-              sys.exit(0)
+          # Standalone と VST3 の成果物が生成されたことを確認する
+          APP_PATH="Builds/MacOSX/build/Debug/VLOOM(Debug).app"
+          VST3_PATH="Builds/MacOSX/build/Debug/VLOOM(Debug).vst3"
 
-          standalone = [s for s in schemes if s.endswith(" - Standalone Plugin")]
-          vst3 = [s for s in schemes if s.endswith(" - VST3")]
-          if standalone and vst3:
-              print(standalone[0])
-              print(vst3[0])
-              sys.exit(0)
-
-          print("::error::Could not find \" - All\" scheme or both \" - Standalone Plugin\" and \" - VST3\" schemes.", file=sys.stderr)
-          sys.exit(1)
-          '
-          )"
-
-          BUILD_SCHEMES=()
-          while IFS= read -r scheme; do
-            [ -n "${scheme}" ] && BUILD_SCHEMES+=( "${scheme}" )
-          done <<< "${SCHEME_OUTPUT}"
-
-          if [ "${#BUILD_SCHEMES[@]}" -eq 0 ]; then
-            echo "::error::No build schemes selected."
+          if [ ! -d "${APP_PATH}" ]; then
+            echo "::error::Standalone artifact not found: ${APP_PATH}"
+            exit 1
+          fi
+          if [ ! -d "${VST3_PATH}" ]; then
+            echo "::error::VST3 artifact not found: ${VST3_PATH}"
             exit 1
           fi
 
-          for scheme in "${BUILD_SCHEMES[@]}"; do
-            echo "Building scheme: ${scheme} (Debug)"
-            xcodebuild \
-              -project "${XCODEPROJ}" \
-              -scheme "${scheme}" \
-              -configuration Debug \
-              CODE_SIGNING_ALLOWED=YES \
-              CODE_SIGN_IDENTITY="-" \
-              CODE_SIGNING_REQUIRED=NO \
-              build
-          done
-
-          # Standalone (.app) と VST3 (.vst3) の両方が生成されたことを確認する
-          BUILD_DIR="${TARGET_FOLDER}/build/Debug"
-          if [ ! -d "${BUILD_DIR}" ]; then
-            BUILD_DIR="$(xcodebuild \
-              -project "${XCODEPROJ}" \
-              -scheme "${BUILD_SCHEMES[0]}" \
-              -configuration Debug \
-              -showBuildSettings \
-              | awk -F ' = ' '/^[[:space:]]*BUILT_PRODUCTS_DIR = / { print $2; exit }')"
-          fi
-          echo "Checking build outputs in: ${BUILD_DIR}"
-
-          APP_FOUND="$(find "${BUILD_DIR}" -maxdepth 2 -type d -name "*.app" -print -quit)"
-          VST3_FOUND="$(find "${BUILD_DIR}" -maxdepth 2 -type d -name "*.vst3" -print -quit)"
-
-          if [ -z "${APP_FOUND}" ]; then
-            echo "::error::Standalone (.app) artifact not found in ${BUILD_DIR}"
-            exit 1
-          fi
-          if [ -z "${VST3_FOUND}" ]; then
-            echo "::error::VST3 (.vst3) artifact not found in ${BUILD_DIR}"
-            exit 1
-          fi
-
-          echo "Built Standalone: ${APP_FOUND}"
-          echo "Built VST3:       ${VST3_FOUND}"
+          echo "Built Standalone: ${APP_PATH}"
+          echo "Built VST3:       ${VST3_PATH}"
