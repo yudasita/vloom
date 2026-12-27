@@ -289,7 +289,7 @@ private:
     const juce::Colour guideGridColour    { 0x24ffffff }; // 中心クロスヘア・ガイド目盛
     const juce::Colour inactiveNoteColour { 0xff5a6378 }; // 未発音の音名テキスト
     const juce::Colour inactiveDotColour  { 0xff252b38 }; // 未発音の12音ガイドドット
-    const juce::Colour pointColour_root   { 0xffff5a5f }; // ルート音（洗練されたコーラルアクセント）
+    const juce::Colour pointColour_root   { 0xffb05cff }; // ルート音（視認性の高いビビッド・ラベンダー）
     const juce::Colour pointColour        { 0xfff1f5f9 }; // 通常の構成音（クリーンオフホワイト）
     
     // 五度圏上の距離（0〜6）に応じたインターバルカラー（MUSIC_THEORY.md 準拠）

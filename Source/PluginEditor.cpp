@@ -1455,7 +1455,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 
             // リング上の頂点ポイントに発音中の光彩オーラを付与（音名ラベル非表示時でも維持）
             const auto ringPt = projection.projectCircleIndex (i, 0.0f, 1.0f);
-            const float ptHaloRadius = pitchPoint_radius * 2.6f;
+            const float ptHaloRadius = pitchPoint_radius * 3.1f;
             juce::ColourGradient ptGlow (
                 glowBase.withAlpha (0.45f), ringPt.x, ringPt.y,
                 glowBase.withAlpha (0.0f),  ringPt.x + ptHaloRadius, ringPt.y,
@@ -1558,7 +1558,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
     // 2. 最前面のみ12音位置の控えめなガイドドットを描画
     if (isForeground && audioProcessor.getShowGuideDots())
     {
-        const float guideDotRadius = pitchPoint_radius * 0.35f;
+        const float guideDotRadius = pitchPoint_radius * 0.45f;
         const float guideDotDiameter = guideDotRadius * 2.0f;
         for (int i = 0; i < 12; ++i)
         {
@@ -1662,7 +1662,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
         if (!isForeground && dofBlur > 0.05f)
         {
             // 奥の頂点ポイントの玉ボケ（Bokeh）ハロー
-            const float bokehRadius = ptRadius * (1.35f + dofBlur * 1.15f);
+            const float bokehRadius = ptRadius * (1.50f + dofBlur * 1.35f);
             const juce::Colour bokehCol = applyAerialPerspective (
                 rawPtColour, z, effectiveAlpha * 0.36f * dofBlur, ptResistance);
             g.setColour (bokehCol);
@@ -1675,7 +1675,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
             : applyAerialPerspective (rawPtColour, z, ptCoreAlpha, ptResistance);
 
         // 最前面の頂点ノードも光彩を乗せず、太くなった線幅に合わせて少しだけ大きく描画
-        const float drawPtRadius = isForeground ? (ptRadius * 1.20f) : ptRadius;
+        const float drawPtRadius = isForeground ? (ptRadius * 1.15f) : ptRadius;
         g.setColour (finalPtColour);
         g.fillEllipse (startPoint.x - drawPtRadius, startPoint.y - drawPtRadius, drawPtRadius * 2.0f, drawPtRadius * 2.0f);
     }
@@ -1699,7 +1699,7 @@ void VloomAudioProcessorEditor::resized()
     
     pitchLine_thickness = 0.01f * circleRadius;
     
-    pitchPoint_radius = 0.02f * circleRadius;
+    pitchPoint_radius = 0.015f * circleRadius;
     pitchPoint_diameter = 2.0f * pitchPoint_radius;
 
     // 右上の歯車アイコンボタン領域
