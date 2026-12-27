@@ -315,7 +315,6 @@ private:
     juce::ToggleButton showPastChordsToggle { "Past Chord Tunnel" };
     juce::ToggleButton showGuidesToggle { "Background Guides" };
     juce::ToggleButton showNoteNamesToggle { "Note Name Labels" };
-    juce::ToggleButton showGuideDotsToggle { "12 Guide Dots" };
 
     juce::TextButton checkUpdatesButton { "Check for Updates" };
     juce::Label updateStatusLabel;

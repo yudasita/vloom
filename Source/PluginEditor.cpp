@@ -121,7 +121,6 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     configureToggle (showPastChordsToggle, &VloomAudioProcessor::setShowPastChords);
     configureToggle (showGuidesToggle, &VloomAudioProcessor::setShowGuides);
     configureToggle (showNoteNamesToggle, &VloomAudioProcessor::setShowNoteNames);
-    configureToggle (showGuideDotsToggle, &VloomAudioProcessor::setShowGuideDots);
 
     const auto& presets = VloomAudioProcessor::getDisplayPresets();
     for (size_t i = 0; i < presetButtons.size(); ++i)
@@ -2060,7 +2059,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
     cachedForegroundChord.generation = 0;
     const auto& foregroundChord = cachedForegroundChord;
 
-    // 最前面のリング・ガイドドット・インターバル多角形・構成音ポイントを描画
+    // 最前面のリング・インターバル多角形・構成音ポイントを描画
     drawChordRingAndPolygon (g, foregroundChord, alphaMultiplier, true);
 
     // 最前面（Z=0）の発音中ノート頂点オーラおよび外周12音名ラベルを描画
@@ -2186,29 +2185,13 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
                        ringThickness);
     }
 
-    // 2. 最前面のみ12音位置の控えめなガイドドットを描画
-    if (isForeground && audioProcessor.getShowGuideDots())
-    {
-        const float guideDotRadius = pitchPoint_radius * 0.45f;
-        const float guideDotDiameter = guideDotRadius * 2.0f;
-        for (int i = 0; i < 12; ++i)
-        {
-            if (!chord.hasCircleIndex (i))
-            {
-                const auto p = projection.projectCircleIndex (i, 0.0f, 1.0f);
-                g.setColour (activeTheme.inactiveDot);
-                g.fillEllipse (p.x - guideDotRadius, p.y - guideDotRadius, guideDotDiameter, guideDotDiameter);
-            }
-        }
-    }
-
     if (chord.circleIndices.empty())
         return;
 
     const float defaultLineThickness = projection.getProjectedSize (pitchLine_thickness, z, 0.3f);
     const float ptRadius = projection.getProjectedSize (pitchPoint_radius, z, 0.35f);
 
-    // 3. 構成音間のインターバル線と頂点ポイントを透視投影座標＋空気遠近法で描画
+    // 2. 構成音間のインターバル線と頂点ポイントを透視投影座標＋空気遠近法で描画
     // 安定音程（dist=1..4）は奥へ行くほど霞んで背景に溶け込み、
     // トライトーン（dist=6）や短2度（dist=5）の緊張音程は空気遠近に耐性を持ち霧の奥でも微かに発光し続ける
     for (size_t i = 0; i < chord.circleIndices.size(); ++i)
@@ -2405,7 +2388,6 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleToggle (showPastChordsToggle);
     styleToggle (showGuidesToggle);
     styleToggle (showNoteNamesToggle);
-    styleToggle (showGuideDotsToggle);
 
     auto styleComboBox = [&] (juce::ComboBox& box)
     {
@@ -2492,7 +2474,6 @@ void VloomAudioProcessorEditor::syncSettingsFromProcessor()
     showPastChordsToggle.setToggleState (audioProcessor.getShowPastChords(), juce::dontSendNotification);
     showGuidesToggle.setToggleState (audioProcessor.getShowGuides(), juce::dontSendNotification);
     showNoteNamesToggle.setToggleState (audioProcessor.getShowNoteNames(), juce::dontSendNotification);
-    showGuideDotsToggle.setToggleState (audioProcessor.getShowGuideDots(), juce::dontSendNotification);
 
     updatePresetSelectionUI();
     lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
@@ -2598,7 +2579,7 @@ namespace
 int VloomAudioProcessorEditor::SettingsContentComponent::getUpdatesSectionTop() const noexcept
 {
     return expanded
-        ? (kSettingsToggleTop + kSettingsToggleStep * 5 + kSettingsToggleH + kSettingsUpdatesSectionGap)
+        ? (kSettingsToggleTop + kSettingsToggleStep * 4 + kSettingsToggleH + kSettingsUpdatesSectionGap)
         : (kSettingsLayersHeaderTop + kSettingsLayersHeaderH + kSettingsUpdatesSectionGap);
 }
 
@@ -2971,7 +2952,6 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
         showPastChordsToggle.setVisible (showDetails);
         showGuidesToggle.setVisible (showDetails);
         showNoteNamesToggle.setVisible (showDetails);
-        showGuideDotsToggle.setVisible (showDetails);
 
         const bool showOpenReleaseBtn = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
         openReleaseButton.setVisible (showOpenReleaseBtn);
@@ -3028,7 +3008,6 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
                 showPastChordsToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 2, contentW, kSettingsToggleH);
                 showGuidesToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 3, contentW, kSettingsToggleH);
                 showNoteNamesToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 4, contentW, kSettingsToggleH);
-                showGuideDotsToggle.setBounds (contentX, kSettingsToggleTop + kSettingsToggleStep * 5, contentW, kSettingsToggleH);
             }
 
             checkUpdatesButton.setBounds (contentX, updatesBtnY, contentW, kSettingsUpdatesBtnH);

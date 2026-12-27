@@ -41,7 +41,6 @@ namespace Theme
         juce::Colour circle;
         juce::Colour guideGrid;
         juce::Colour inactiveNote;
-        juce::Colour inactiveDot;
         juce::Colour pointRoot;
         juce::Colour pointNormal;
         juce::Colour accent;
@@ -106,7 +105,6 @@ namespace Theme
                     juce::Colour (0xff404047), // circle（ニュートラルグラファイトリング）
                     juce::Colour (0x22ffffff), // guideGrid（繊細なマットガイド）
                     juce::Colour (0xff7e7e87), // inactiveNote（ニュートラルグレー）
-                    juce::Colour (0xff2f2f34), // inactiveDot
                     juce::Colour (0xffff764d), // pointRoot（ウォームオレンジ）
                     juce::Colour (0xfff2f2f4), // pointNormal（クリーンオフホワイト）
                     juce::Colour (0xffff764d), // accent（ウォームオレンジ）
@@ -134,7 +132,6 @@ namespace Theme
                     juce::Colour (0xff3d4d57), // circle（スレートスチールリング）
                     juce::Colour (0x24b8d8e0), // guideGrid（繊細なシーフォームガイド）
                     juce::Colour (0xff788e99), // inactiveNote（クールスレートグレー）
-                    juce::Colour (0xff2d3940), // inactiveDot
                     juce::Colour (0xffff9636), // pointRoot（マンダリンオレンジ）
                     juce::Colour (0xfff0f5f7), // pointNormal（クリアスノー）
                     juce::Colour (0xff62e39a), // accent（エメラルドミント）
@@ -162,7 +159,6 @@ namespace Theme
                     juce::Colour (0xff35353a), // circle（ダークカーボンリング）
                     juce::Colour (0x22ff9a52), // guideGrid（微かなアンバーガイド）
                     juce::Colour (0xff76767e), // inactiveNote（カーボングレー）
-                    juce::Colour (0xff242428), // inactiveDot
                     juce::Colour (0xffff5c00), // pointRoot（エンバーオレンジ）
                     juce::Colour (0xfff5f5f7), // pointNormal（ブライトホワイト）
                     juce::Colour (0xffff5c00), // accent（エンバーオレンジ）
@@ -190,7 +186,6 @@ namespace Theme
                     juce::Colour (0xff313c52), // circle（スチールネイビーリング）
                     juce::Colour (0x248fb8ff), // guideGrid（繊細なアイスブルーガイド）
                     juce::Colour (0xff6e7f9e), // inactiveNote（クールスレートブルー）
-                    juce::Colour (0xff232a38), // inactiveDot
                     juce::Colour (0xfff5b942), // pointRoot（スタジオゴールドアンバー）
                     juce::Colour (0xffe8eef7), // pointNormal（クールプラチナホワイト）
                     juce::Colour (0xff60a5fa), // accent（アイスブルー）
@@ -218,7 +213,6 @@ namespace Theme
                     juce::Colour (0xff453a33), // circle（ブラッシュドブロンズリング）
                     juce::Colour (0x24e8d3b9), // guideGrid（繊細なヴィンテージクリームガイド）
                     juce::Colour (0xff8c7b6e), // inactiveNote（ウォームトープ）
-                    juce::Colour (0xff2e2723), // inactiveDot
                     juce::Colour (0xffe05a47), // pointRoot（レトロレッドLED）
                     juce::Colour (0xffefe5d8), // pointNormal（ヴィンテージアイボリー）
                     juce::Colour (0xfff0a030), // accent（ヴィンテージアンバーLED）
@@ -246,7 +240,6 @@ namespace Theme
                     juce::Colour (0xff27272a), // circle（ミニマルリング）
                     juce::Colour (0x1effffff), // guideGrid（繊細な白ガイド）
                     juce::Colour (0xff52525b), // inactiveNote（ニュートラルグレー）
-                    juce::Colour (0xff1f1f23), // inactiveDot
                     juce::Colour (0xffffffff), // pointRoot（純白）
                     juce::Colour (0xffd4d4d8), // pointNormal（ライトシルバー）
                     juce::Colour (0xfff4f4f5), // accent（クリスプホワイト）
@@ -274,7 +267,6 @@ namespace Theme
                     juce::Colour (0xfff4bfd7), // circle（ふんわりパステルピンク）
                     juce::Colour (0x40e078a8), // guideGrid（繊細なチェリーピンクガイド）
                     juce::Colour (0xffb58da3), // inactiveNote（ソフトローズモーブ）
-                    juce::Colour (0xfff6dce8), // inactiveDot（淡いベビーピンク）
                     juce::Colour (0xffff3d8b), // pointRoot（ストロベリーピンク）
                     juce::Colour (0xfff472b6), // pointNormal（キャンディピンク）
                     juce::Colour (0xff38bdf8), // accent（爽やかな水色アクセント）
@@ -303,7 +295,6 @@ namespace Theme
                     juce::Colour (0xffd4d4d8), // circle（ミニマルライトグレーリング）
                     juce::Colour (0x2818181b), // guideGrid（繊細な黒ガイド）
                     juce::Colour (0xffa1a1aa), // inactiveNote（ニュートラルグレー）
-                    juce::Colour (0xffe4e4e7), // inactiveDot（ソフトライトグレー）
                     juce::Colour (0xff09090b), // pointRoot（漆黒インク）
                     juce::Colour (0xff3f3f46), // pointNormal（ダークグラファイト）
                     juce::Colour (0xff18181b), // accent（モノクロインク）
@@ -333,7 +324,6 @@ namespace Theme
                     juce::Colour (0xff27272a), // circle（ミニマルリング）
                     juce::Colour (0x1effffff), // guideGrid（繊細な白ガイド）
                     juce::Colour (0xff52525b), // inactiveNote（ニュートラルグレー）
-                    juce::Colour (0xff1f1f23), // inactiveDot
                     juce::Colour (0xffffffff), // pointRoot（純白）
                     juce::Colour (0xffd4d4d8), // pointNormal（ライトシルバー）
                     juce::Colour (0xfff4f4f5), // accent（クリスプホワイト）
@@ -364,7 +354,6 @@ namespace Theme
                     juce::Colour (0xff2a3142), // circle（五度圏メインリング）
                     juce::Colour (0x24ffffff), // guideGrid（中心クロスヘア・ガイド目盛）
                     juce::Colour (0xff5a6378), // inactiveNote（未発音の音名テキスト）
-                    juce::Colour (0xff252b38), // inactiveDot（未発音の12音ガイドドット）
                     juce::Colour (0xffb05cff), // pointRoot（ルート音: 視認性の高いビビッド・ラベンダー）
                     juce::Colour (0xfff1f5f9), // pointNormal（通常の構成音: クリーンオフホワイト）
                     juce::Colour (0xff38bdf8), // accent（UI・発光アクセント）

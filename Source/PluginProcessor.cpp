@@ -277,10 +277,10 @@ const std::array<VloomAudioProcessor::DisplayPreset, 4>& VloomAudioProcessor::ge
 {
     // 将来的に自動露出 (#98) 等のフィールドを追加可能（カラーテーマ・タイミング系は独立管理）
     static const std::array<DisplayPreset, 4> presets {{
-        { "standard", "Standard", defaultMaxHistorySize, defaultLayoutMode, defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames, defaultShowGuideDots },
-        { "silk",     "Silk",     6,  0, true,  true,  false, false, true,  false },
-        { "analysis", "Analysis", 12, 0, false, true,  true,  true,  true,  true  },
-        { "minimal",  "Minimal",  4,  0, false, false, false, true,  true,  false }
+        { "standard", "Standard", defaultMaxHistorySize, defaultLayoutMode, defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames },
+        { "silk",     "Silk",     6,  0, true,  true,  false, false, true },
+        { "analysis", "Analysis", 12, 0, false, true,  true,  true,  true },
+        { "minimal",  "Minimal",  4,  0, false, false, false, true,  true }
     }};
     return presets;
 }
@@ -304,7 +304,6 @@ juce::String VloomAudioProcessor::detectMatchingPresetId() const
     const bool pastChords   = getShowPastChords();
     const bool guides       = getShowGuides();
     const bool noteNames    = getShowNoteNames();
-    const bool guideDots    = getShowGuideDots();
 
     for (const auto& preset : getDisplayPresets())
     {
@@ -314,8 +313,7 @@ juce::String VloomAudioProcessor::detectMatchingPresetId() const
             && preset.showVoiceLeading == voiceLeading
             && preset.showPastChords == pastChords
             && preset.showGuides == guides
-            && preset.showNoteNames == noteNames
-            && preset.showGuideDots == guideDots)
+            && preset.showNoteNames == noteNames)
         {
             return juce::String (preset.id);
         }
@@ -350,7 +348,6 @@ void VloomAudioProcessor::applyPreset (const juce::String& presetId)
     settingsState.setProperty ("showPastChords", preset->showPastChords, nullptr);
     settingsState.setProperty ("showGuides", preset->showGuides, nullptr);
     settingsState.setProperty ("showNoteNames", preset->showNoteNames, nullptr);
-    settingsState.setProperty ("showGuideDots", preset->showGuideDots, nullptr);
     settingsState.setProperty ("presetId", juce::String (preset->id), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
@@ -416,16 +413,6 @@ void VloomAudioProcessor::setShowNoteNames (bool show)
     setVisualSettingProperty ("showNoteNames", show);
 }
 
-bool VloomAudioProcessor::getShowGuideDots() const noexcept
-{
-    return static_cast<bool> (settingsState.getProperty ("showGuideDots", defaultShowGuideDots));
-}
-
-void VloomAudioProcessor::setShowGuideDots (bool show)
-{
-    setVisualSettingProperty ("showGuideDots", show);
-}
-
 int VloomAudioProcessor::getThemeId() const noexcept
 {
     const int val = static_cast<int> (settingsState.getProperty ("themeId", defaultThemeId));
@@ -448,7 +435,6 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("showPastChords", defaultShowPastChords, nullptr);
     settingsState.setProperty ("showGuides", defaultShowGuides, nullptr);
     settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
-    settingsState.setProperty ("showGuideDots", defaultShowGuideDots, nullptr);
     settingsState.setProperty ("themeId", defaultThemeId, nullptr);
     settingsState.setProperty ("presetId", juce::String (defaultPresetId), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
@@ -481,7 +467,6 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowPastChords (static_cast<bool> (restored.getProperty ("showPastChords", defaultShowPastChords)));
                 setShowGuides (static_cast<bool> (restored.getProperty ("showGuides", defaultShowGuides)));
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
-                setShowGuideDots (static_cast<bool> (restored.getProperty ("showGuideDots", defaultShowGuideDots)));
                 setThemeId (static_cast<int> (restored.getProperty ("themeId", defaultThemeId)));
 
                 // presetId が有効で現在のレイヤー構成と整合する場合のみ復元し、旧セッション等で未保存・不整合なら自動判定する
