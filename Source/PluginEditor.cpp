@@ -358,8 +358,11 @@ void VloomAudioProcessorEditor::drawBackgroundGuides (juce::Graphics& g)
     if (!audioProcessor.getShowGuides())
         return;
 
-    // 中心クロスヘア（消失点目盛）＆ガイドドット
-    g.setColour (activeTheme.guideGrid);
+    // 中心クロスヘア（消失点目盛）＆ガイドドット（明順応時は虹彩適応として背景ガイドをわずかに抑える）
+    const float irisDim = audioProcessor.getEnableAutoExposure()
+        ? (1.0f - juce::jlimit (0.0f, 0.28f, adaptedExposure * 0.20f))
+        : 1.0f;
+    g.setColour (activeTheme.guideGrid.withMultipliedAlpha (irisDim));
     const float crossLength = circleRadius * 0.06f;
     g.drawLine (circleCenter.x - crossLength, circleCenter.y, circleCenter.x + crossLength, circleCenter.y, circleThickness * 0.8f);
     g.drawLine (circleCenter.x, circleCenter.y - crossLength, circleCenter.x, circleCenter.y + crossLength, circleThickness * 0.8f);
@@ -2006,6 +2009,46 @@ namespace
         g.setGradientFill (glow);
         g.fillEllipse (center.x - radius, center.y - radius, radius * 2.0f, radius * 2.0f);
     }
+
+    // 加算合成風の白熱コア色を生成（外側ハローの彩度は維持し、高エネルギー中心部のみ白熱クリップさせる）
+    juce::Colour makeIncandescentCoreColour (juce::Colour vivid, float heat) noexcept
+    {
+        const float h = juce::jlimit (0.0f, 1.0f, heat);
+        if (h <= 0.001f)
+            return vivid;
+
+        HarmonicColour::OkLab lab = HarmonicColour::toOkLab (vivid);
+        lab.L = juce::jlimit (0.0f, 0.99f, lab.L + (0.99f - lab.L) * (0.42f + 0.52f * h));
+        const float chromaFade = 1.0f - 0.72f * h * h;
+        lab.a *= chromaFade;
+        lab.b *= chromaFade;
+        return HarmonicColour::fromOkLab (lab, vivid.getFloatAlpha());
+    }
+
+    // 逆二乗則に近い多段階減衰の加算風ポイントフレア（暗い背景に白膜を張らず光源周囲のみ発光）
+    void drawAdditiveRadialFlare (juce::Graphics& g,
+                                  juce::Point<float> center,
+                                  float radius,
+                                  juce::Colour vividColour,
+                                  float intensity)
+    {
+        if (radius <= 0.5f || intensity <= 0.002f)
+            return;
+
+        const juce::Colour coreHot = makeIncandescentCoreColour (vividColour, juce::jlimit (0.0f, 1.0f, 0.78f * intensity));
+        const juce::Colour midBright = makeIncandescentCoreColour (vividColour, juce::jlimit (0.0f, 1.0f, 0.32f * intensity));
+
+        juce::ColourGradient flare (
+            coreHot.withAlpha (juce::jlimit (0.0f, 0.92f, 0.74f * intensity)), center.x, center.y,
+            vividColour.withAlpha (0.0f), center.x + radius, center.y,
+            true);
+        flare.addColour (0.16, midBright.withAlpha (juce::jlimit (0.0f, 0.65f, 0.44f * intensity)));
+        flare.addColour (0.42, vividColour.withAlpha (juce::jlimit (0.0f, 0.32f, 0.19f * intensity)));
+        flare.addColour (0.72, vividColour.withAlpha (juce::jlimit (0.0f, 0.12f, 0.06f * intensity)));
+
+        g.setGradientFill (flare);
+        g.fillEllipse (center.x - radius, center.y - radius, radius * 2.0f, radius * 2.0f);
+    }
 }
 
 void VloomAudioProcessorEditor::drawAutoExposureOverlay (juce::Graphics& g)
@@ -2018,52 +2061,84 @@ void VloomAudioProcessorEditor::drawAutoExposureOverlay (juce::Graphics& g)
     if (strength <= 0.004f || circleRadius <= 4.0f)
         return;
 
-    // 現在のアクセント色と最前面コードの発音色をOKLabで穏やかに白側へ寄せ、白飛びを抑えた光色を作る
-    HarmonicColour::OkLab tintLab = HarmonicColour::toOkLab (activeTheme.accent);
-    if (! cachedForegroundNotes.empty())
+    // 暗部への全画面ベールは張らず、アクティブな線分・頂点・音名のみを高彩度ハロー＋白熱コアで加算風に発光させる
+    const float clamped = strength / (strength + 0.48f);
+    const auto& chordState = chordDetector.getCurrentChordState();
+    const float defaultLineThickness = projection.getProjectedSize (pitchLine_thickness, 0.0f, 0.3f)
+                                     * 1.35f * (1.0f + 0.38f * chordAttackImpulse);
+
+    // 1. アクティブコード多角形のエッジに加算風の多層ブルーム＋白熱コアを重ねる
+    if (! chordState.isDimmed && cachedForegroundChord.circleIndices.size() >= 2)
     {
-        const auto rootLab = HarmonicColour::toOkLab (activeTheme.pointRoot);
-        tintLab.L = tintLab.L * 0.55f + rootLab.L * 0.45f;
-        tintLab.a = tintLab.a * 0.55f + rootLab.a * 0.45f;
-        tintLab.b = tintLab.b * 0.55f + rootLab.b * 0.45f;
+        for (size_t i = 0; i < cachedForegroundChord.circleIndices.size(); ++i)
+        {
+            const int idxA = cachedForegroundChord.circleIndices[i];
+            const auto startPt = projection.projectCircleIndex (idxA, 0.0f, 1.0f);
+
+            for (size_t j = i + 1; j < cachedForegroundChord.circleIndices.size(); ++j)
+            {
+                const int idxB = cachedForegroundChord.circleIndices[j];
+                const int dist = ChordEvent::circleDistance (idxA, idxB);
+                const auto endPt = projection.projectCircleIndex (idxB, 0.0f, 1.0f);
+                const juce::Line<float> line (startPt, endPt);
+
+                const juce::Colour vividCol = applyGlowImpulse (getIntervalColour (dist, 1.0f), 0.35f + 0.65f * clamped);
+                const juce::Colour sheathCol = makeIncandescentCoreColour (vividCol, 0.34f * clamped);
+                const juce::Colour hotCoreCol = makeIncandescentCoreColour (vividCol, 0.78f * clamped);
+
+                // 外層：高彩度の広がり（色味を失わない光学ハロー）
+                g.setColour (vividCol.withAlpha (juce::jlimit (0.0f, 0.14f, 0.09f * clamped)));
+                g.drawLine (line, defaultLineThickness * (5.2f + 3.2f * clamped));
+
+                // 中層：高輝度色光の拡散
+                g.setColour (vividCol.withAlpha (juce::jlimit (0.0f, 0.28f, 0.21f * clamped)));
+                g.drawLine (line, defaultLineThickness * (2.6f + 1.5f * clamped));
+
+                // 内層：加算飽和へ向かう明るいシース
+                g.setColour (sheathCol.withAlpha (juce::jlimit (0.0f, 0.48f, 0.38f * clamped)));
+                g.drawLine (line, defaultLineThickness * (1.45f + 0.45f * clamped));
+
+                // 芯線：白熱クリップした高エネルギーフィラメント
+                g.setColour (hotCoreCol.withAlpha (juce::jlimit (0.0f, 0.78f, 0.64f * clamped)));
+                g.drawLine (line, juce::jmax (0.9f, defaultLineThickness * 0.70f));
+            }
+        }
     }
-    tintLab.L = juce::jlimit (0.0f, 0.96f, tintLab.L + (0.94f - tintLab.L) * 0.62f);
-    tintLab.a *= 0.42f;
-    tintLab.b *= 0.42f;
-    const juce::Colour bloomTint = HarmonicColour::fromOkLab (tintLab, 1.0f);
 
-    // ソフトクランプ（Reinhard風）で最大不透明度を制限し、音名ラベルや線分の可読性を維持する
-    const float clamped = strength / (strength + 0.65f);
+    // 2. 発音中頂点ポイントに逆二乗減衰の加算風ポイントフレア＋白熱ピンポイントを描画
+    const bool showNoteNames = audioProcessor.getShowNoteNames();
+    for (int i = 0; i < 12; ++i)
+    {
+        if (! chordDetector.isCircleIndexSounding (i))
+            continue;
 
-    // 1. 中心から広がる広域光学ブルーム（Veiling Glare）
-    const float outerRadius = circleRadius * (1.55f + 0.35f * strength);
-    const float outerAlpha0 = juce::jlimit (0.0f, 0.22f, clamped * 0.26f);
-    const float outerAlpha1 = juce::jlimit (0.0f, 0.12f, clamped * 0.13f);
-    drawRadialGlow (g, circleCenter, outerRadius, bloomTint, outerAlpha0, outerAlpha1);
+        const bool isBass = (i == cachedForegroundChord.bassCircleIndex);
+        const float noteImp = noteAttackImpulse[static_cast<size_t> (i)];
+        const juce::Colour rawPt = isBass ? activeTheme.pointRoot : activeTheme.pointNormal;
+        const juce::Colour vividPt = applyGlowImpulse (isBass ? rawPt : activeTheme.accent,
+                                                       juce::jlimit (0.0f, 1.0f, 0.40f + 0.60f * clamped + 0.25f * noteImp));
 
-    // 2. 最前面リング周辺のソフトハレーション（境界線のない放射グラデーションで光のにじみを表現）
-    const float haloOuterRadius = circleRadius * (1.36f + 0.12f * strength);
-    const float ringStop = juce::jlimit (0.1f, 0.9f, circleRadius / haloOuterRadius);
-    const float haloAlpha = juce::jlimit (0.0f, 0.18f, clamped * 0.22f);
-    juce::ColourGradient haloGrad (bloomTint.withAlpha (0.0f),
-                                   circleCenter.x, circleCenter.y,
-                                   bloomTint.withAlpha (0.0f),
-                                   circleCenter.x + haloOuterRadius, circleCenter.y,
-                                   true);
-    haloGrad.addColour (ringStop * 0.60, bloomTint.withAlpha (0.0f));
-    haloGrad.addColour (ringStop, bloomTint.withAlpha (haloAlpha));
-    haloGrad.addColour (juce::jmin (0.98, static_cast<double> (ringStop) + (1.0 - ringStop) * 0.45),
-                        bloomTint.withAlpha (haloAlpha * 0.35f));
-    g.setGradientFill (haloGrad);
-    g.fillEllipse (circleCenter.x - haloOuterRadius,
-                   circleCenter.y - haloOuterRadius,
-                   haloOuterRadius * 2.0f,
-                   haloOuterRadius * 2.0f);
+        const auto ringPt = projection.projectCircleIndex (i, 0.0f, 1.0f);
+        const float flareRadius = pitchPoint_radius * (4.8f + 4.8f * clamped + 1.4f * noteImp);
+        drawAdditiveRadialFlare (g, ringPt, flareRadius, vividPt, clamped);
 
-    // 3. 画面全体へのごく淡いハイライトベール（露出オーバー感のみ付加し、文字を潰さない）
-    const float veilAlpha = juce::jlimit (0.0f, 0.055f, clamped * 0.068f);
-    g.setColour (bloomTint.withAlpha (veilAlpha));
-    g.fillRect (getLocalBounds());
+        const float hotDotRadius = pitchPoint_radius * (0.72f + 0.25f * clamped);
+        g.setColour (makeIncandescentCoreColour (vividPt, 0.85f * clamped)
+                         .withAlpha (juce::jlimit (0.0f, 0.82f, 0.62f * clamped)));
+        g.fillEllipse (ringPt.x - hotDotRadius, ringPt.y - hotDotRadius, hotDotRadius * 2.0f, hotDotRadius * 2.0f);
+
+        // 外周の音名ラベルにも色付きの極淡いフレアのみ添え、文字の視認性を保つ
+        if (showNoteNames)
+        {
+            const auto labelPt = projection.projectCircleIndex (i, 0.0f, 1.1f);
+            drawRadialGlow (g,
+                            labelPt,
+                            labelCircle_size * (0.72f + 0.18f * clamped),
+                            vividPt,
+                            juce::jlimit (0.0f, 0.22f, 0.16f * clamped),
+                            juce::jlimit (0.0f, 0.10f, 0.07f * clamped));
+        }
+    }
 }
 
 void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
