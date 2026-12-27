@@ -188,8 +188,6 @@ void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         clearCcWasHigh = false;
     }
 
-    const auto clearMode = static_cast<ClearMidiTriggerMode> (
-        clampClearMidiTriggerMode (clearMidiTriggerModeAtomic.load (std::memory_order_relaxed)));
     const int clearTargetNumber = clampClearMidiTriggerNumber (
         clearMidiTriggerNumberAtomic.load (std::memory_order_relaxed));
 
@@ -232,7 +230,7 @@ void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 event.type = QueuedMidiEvent::Type::allNotesOff;
                 pushMidiEvent (event);
             }
-            else if (clearMode == ClearMidiTriggerMode::ControlChange && ctrlNum == clearTargetNumber)
+            else if (clearTargetNumber >= 0 && ctrlNum == clearTargetNumber)
             {
                 const bool isHigh = (ctrlVal >= 64);
                 if (isHigh && ! clearCcWasHigh)
@@ -480,20 +478,6 @@ void VloomAudioProcessor::setThemeId (int id)
     setSettingProperty ("themeId", Theme::clampThemeId (id));
 }
 
-int VloomAudioProcessor::getClearMidiTriggerMode() const noexcept
-{
-    const int val = static_cast<int> (settingsState.getProperty ("clearMidiTriggerMode", defaultClearMidiTriggerMode));
-    return clampClearMidiTriggerMode (val);
-}
-
-void VloomAudioProcessor::setClearMidiTriggerMode (int mode)
-{
-    const int clamped = clampClearMidiTriggerMode (mode);
-    clearMidiTriggerModeAtomic.store (clamped, std::memory_order_relaxed);
-    clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
-    setSettingProperty ("clearMidiTriggerMode", clamped);
-}
-
 int VloomAudioProcessor::getClearMidiTriggerNumber() const noexcept
 {
     const int val = static_cast<int> (settingsState.getProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber));
@@ -521,10 +505,8 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
     settingsState.setProperty ("showGuideDots", defaultShowGuideDots, nullptr);
     settingsState.setProperty ("themeId", defaultThemeId, nullptr);
-    settingsState.setProperty ("clearMidiTriggerMode", defaultClearMidiTriggerMode, nullptr);
     settingsState.setProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber, nullptr);
     settingsState.setProperty ("presetId", juce::String (defaultPresetId), nullptr);
-    clearMidiTriggerModeAtomic.store (defaultClearMidiTriggerMode, std::memory_order_relaxed);
     clearMidiTriggerNumberAtomic.store (defaultClearMidiTriggerNumber, std::memory_order_relaxed);
     clearTriggerConfigRevision.fetch_add (1, std::memory_order_release);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
@@ -559,8 +541,11 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
                 setShowGuideDots (static_cast<bool> (restored.getProperty ("showGuideDots", defaultShowGuideDots)));
                 setThemeId (static_cast<int> (restored.getProperty ("themeId", defaultThemeId)));
-                setClearMidiTriggerMode (static_cast<int> (restored.getProperty ("clearMidiTriggerMode", defaultClearMidiTriggerMode)));
-                setClearMidiTriggerNumber (static_cast<int> (restored.getProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber)));
+                const int legacyMode = static_cast<int> (restored.getProperty ("clearMidiTriggerMode", 1));
+                const int restoredCc = (legacyMode == 0)
+                    ? -1
+                    : static_cast<int> (restored.getProperty ("clearMidiTriggerNumber", defaultClearMidiTriggerNumber));
+                setClearMidiTriggerNumber (restoredCc);
 
                 // presetId が有効で現在のレイヤー構成と整合する場合のみ復元し、旧セッション等で未保存・不整合なら自動判定する
                 const juce::String matchedPresetId = detectMatchingPresetId();

@@ -279,7 +279,6 @@ private:
         void setExpanded (bool shouldExpand);
         bool isExpanded() const noexcept { return expanded; }
         void setPalette (const Theme::Palette& newPalette);
-        void setClearTriggerMode (int mode);
         int getMidiClearSectionTop() const noexcept;
         int getUpdatesSectionTop() const noexcept;
 
@@ -293,7 +292,6 @@ private:
         Theme::Palette palette { Theme::getTheme (Theme::ThemeId::DarkSlate) };
         bool expanded { false };
         bool isLayersHeaderHovered { false };
-        int clearTriggerMode { VloomAudioProcessor::defaultClearMidiTriggerMode };
         juce::String currentPresetName { "Standard" };
     };
 
@@ -312,7 +310,6 @@ private:
     juce::ToggleButton showNoteNamesToggle { "Note Name Labels" };
     juce::ToggleButton showGuideDotsToggle { "12 Guide Dots" };
 
-    juce::ComboBox clearTriggerModeComboBox;
     juce::TextEditor clearTriggerNumberEditor;
 
     juce::TextButton checkUpdatesButton { "Check for Updates" };

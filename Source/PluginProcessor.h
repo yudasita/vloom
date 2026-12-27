@@ -97,17 +97,9 @@ public:
 
     static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
 
-    enum class ClearMidiTriggerMode : int
-    {
-        Off = 0,
-        ControlChange = 1
-    };
+    static constexpr int defaultClearMidiTriggerNumber = -1; // -1 = Off, 0〜127 = MIDI CC 番号
 
-    static constexpr int defaultClearMidiTriggerMode = static_cast<int> (ClearMidiTriggerMode::Off);
-    static constexpr int defaultClearMidiTriggerNumber = 16; // MIDI CC 番号 (0〜127)
-
-    static int clampClearMidiTriggerMode (int raw) noexcept { return (raw == static_cast<int> (ClearMidiTriggerMode::ControlChange)) ? 1 : 0; }
-    static int clampClearMidiTriggerNumber (int raw) noexcept { return juce::jlimit (0, 127, raw); }
+    static int clampClearMidiTriggerNumber (int raw) noexcept { return (raw < 0) ? -1 : juce::jlimit (0, 127, raw); }
 
     // 表示プリセット定義（カラーテーマおよびタイミング系スライダーはプリセットから独立管理）
     // 将来的に自動露出 (#98) 等をこの構造体と applyPreset() に追加する
@@ -168,9 +160,6 @@ public:
     int getThemeId() const noexcept;
     void setThemeId (int id);
 
-    int getClearMidiTriggerMode() const noexcept;
-    void setClearMidiTriggerMode (int mode);
-
     int getClearMidiTriggerNumber() const noexcept;
     void setClearMidiTriggerNumber (int number);
 
@@ -213,7 +202,6 @@ private:
     std::atomic<uint32_t> settingsRevision { 1 };
 
     // processBlock からロックフリーで参照するクリア用 MIDI トリガー設定・状態
-    std::atomic<int> clearMidiTriggerModeAtomic { defaultClearMidiTriggerMode };
     std::atomic<int> clearMidiTriggerNumberAtomic { defaultClearMidiTriggerNumber };
     std::atomic<uint32_t> clearTriggerConfigRevision { 0 };
     std::atomic<uint32_t> clearTriggerCount { 0 };
