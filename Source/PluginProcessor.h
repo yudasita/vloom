@@ -9,6 +9,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "Theme.h"
 #include <array>
 #include <atomic>
 
@@ -93,8 +94,10 @@ public:
     static constexpr bool defaultShowNoteNames = true;
     static constexpr bool defaultShowGuideDots = true;
 
-    // 表示プリセット定義（タイミング系スライダーはプリセットから独立管理）
-    // 将来的にテーマ (#33)・自動露出 (#98) 等をこの構造体と applyPreset() に追加する
+    static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
+
+    // 表示プリセット定義（カラーテーマおよびタイミング系スライダーはプリセットから独立管理）
+    // 将来的に自動露出 (#98) 等をこの構造体と applyPreset() に追加する
     struct DisplayPreset
     {
         const char* id;
@@ -148,6 +151,9 @@ public:
 
     bool getShowGuideDots() const noexcept;
     void setShowGuideDots (bool show);
+
+    int getThemeId() const noexcept;
+    void setThemeId (int id);
 
     void resetSettingsToDefaults();
 

@@ -268,7 +268,7 @@ void VloomAudioProcessor::setArpeggioThresholdMs (double ms)
 
 const std::array<VloomAudioProcessor::DisplayPreset, 4>& VloomAudioProcessor::getDisplayPresets() noexcept
 {
-    // 将来的にテーマ (#33)・自動露出 (#98) 等のフィールドを追加可能（タイミング系は独立管理）
+    // 将来的に自動露出 (#98) 等のフィールドを追加可能（カラーテーマ・タイミング系は独立管理）
     static const std::array<DisplayPreset, 4> presets {{
         { "standard", "Standard", defaultMaxHistorySize, defaultLayoutMode, defaultShowIntervalSurfaces, defaultShowVoiceLeading, defaultShowPastChords, defaultShowGuides, defaultShowNoteNames, defaultShowGuideDots },
         { "silk",     "Silk",     6,  0, true,  true,  false, false, true,  false },
@@ -335,7 +335,7 @@ void VloomAudioProcessor::applyPreset (const juce::String& presetId)
     if (preset == nullptr)
         return;
 
-    // タイミング系スライダー (Quantize / Arpeggio) は維持し、視覚・表示系設定のみ一括適用する
+    // テーマとタイミング系スライダー (Quantize / Arpeggio) は維持し、視覚・表示系設定のみ一括適用する
     settingsState.setProperty ("maxHistorySize", preset->maxHistorySize, nullptr);
     settingsState.setProperty ("layoutMode", preset->layoutMode, nullptr);
     settingsState.setProperty ("showIntervalSurfaces", preset->showIntervalSurfaces, nullptr);
@@ -434,6 +434,19 @@ void VloomAudioProcessor::setShowGuideDots (bool show)
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
 
+int VloomAudioProcessor::getThemeId() const noexcept
+{
+    const int val = static_cast<int> (settingsState.getProperty ("themeId", defaultThemeId));
+    return Theme::clampThemeId (val);
+}
+
+void VloomAudioProcessor::setThemeId (int id)
+{
+    const int clamped = Theme::clampThemeId (id);
+    settingsState.setProperty ("themeId", clamped, nullptr);
+    settingsRevision.fetch_add (1, std::memory_order_relaxed);
+}
+
 void VloomAudioProcessor::resetSettingsToDefaults()
 {
     settingsState.setProperty ("maxHistorySize", defaultMaxHistorySize, nullptr);
@@ -446,6 +459,7 @@ void VloomAudioProcessor::resetSettingsToDefaults()
     settingsState.setProperty ("showGuides", defaultShowGuides, nullptr);
     settingsState.setProperty ("showNoteNames", defaultShowNoteNames, nullptr);
     settingsState.setProperty ("showGuideDots", defaultShowGuideDots, nullptr);
+    settingsState.setProperty ("themeId", defaultThemeId, nullptr);
     settingsState.setProperty ("presetId", juce::String (defaultPresetId), nullptr);
     settingsRevision.fetch_add (1, std::memory_order_relaxed);
 }
@@ -478,6 +492,7 @@ void VloomAudioProcessor::setStateInformation (const void* data, int sizeInBytes
                 setShowGuides (static_cast<bool> (restored.getProperty ("showGuides", defaultShowGuides)));
                 setShowNoteNames (static_cast<bool> (restored.getProperty ("showNoteNames", defaultShowNoteNames)));
                 setShowGuideDots (static_cast<bool> (restored.getProperty ("showGuideDots", defaultShowGuideDots)));
+                setThemeId (static_cast<int> (restored.getProperty ("themeId", defaultThemeId)));
 
                 // presetId が有効で現在のレイヤー構成と整合する場合のみ復元し、旧セッション等で未保存・不整合なら自動判定する
                 const juce::String matchedPresetId = detectMatchingPresetId();
