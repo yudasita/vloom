@@ -167,17 +167,19 @@ private:
     void drawSplitResolutionSurfaces (juce::Graphics& g,
                                       const std::deque<ChordEvent>& chords,
                                       const std::vector<SplitResolution::Resolution>& splitResolutions);
-    void drawPairSurfaces (juce::Graphics& g,
-                           const IntervalSurface::TransitionContext& ctx,
-                           const ChordEvent& fromChord,
-                           const ChordEvent& toChord,
-                           std::vector<VoiceLeadingConnection>& rawGroup);
+    std::vector<std::pair<int, int>> drawPairSurfaces (juce::Graphics& g,
+                                                       const IntervalSurface::TransitionContext& ctx,
+                                                       const ChordEvent& fromChord,
+                                                       const ChordEvent& toChord,
+                                                       std::vector<VoiceLeadingConnection>& rawGroup,
+                                                       bool tritoneOnly);
     void drawConvergenceSurfaces (juce::Graphics& g,
                                   const IntervalSurface::TransitionContext& ctx,
                                   const ChordEvent& fromChord,
                                   const ChordEvent& toChord,
                                   const std::vector<VoiceLeadingConnection>& rawGroup,
-                                  const std::vector<SplitResolution::Resolution>& splitResolutions);
+                                  const std::vector<SplitResolution::Resolution>& splitResolutions,
+                                  const std::vector<std::pair<int, int>>& claimedPairs);
     void drawIntervalSurface (juce::Graphics& g,
                               const IntervalSurface::Style& style,
                               const IntervalSurface::Quad& quad);
