@@ -36,7 +36,6 @@ public:
 
     //==============================================================================
     void paint (juce::Graphics&) override;
-    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent& event) override;
     void mouseMove (const juce::MouseEvent& event) override;
@@ -123,36 +122,25 @@ public:
         const float bgBlendRatio = juce::jlimit (0.0f, 0.78f, fog * 0.72f);
 
         const HarmonicColour::OkLab baseLab = HarmonicColour::toOkLab (baseColour);
-        const HarmonicColour::OkLab bgLab   = HarmonicColour::toOkLab (activeTheme.background);
 
         const float scaledA = baseLab.a * chromaMultiplier;
         const float scaledB = baseLab.b * chromaMultiplier;
         const HarmonicColour::OkLab foggedLab {
-            baseLab.L + (bgLab.L - baseLab.L) * bgBlendRatio,
-            scaledA   + (bgLab.a - scaledA)   * bgBlendRatio,
-            scaledB   + (bgLab.b - scaledB)   * bgBlendRatio
+            baseLab.L + (cachedBgLab.L - baseLab.L) * bgBlendRatio,
+            scaledA   + (cachedBgLab.a - scaledA)   * bgBlendRatio,
+            scaledB   + (cachedBgLab.b - scaledB)   * bgBlendRatio
         };
 
         return HarmonicColour::fromOkLab (foggedLab, clampedAlpha * baseColour.getFloatAlpha());
     }
 
     /**
-     * 背景色の知覚明度 (OKLab L) に応じて、発光・ボケ・オーラ要素の可視係数 (0.0〜1.0) を返す。
+     * 背景色の知覚明度 (OKLab L) とテーマ設定に応じた、発光・ボケ・オーラ要素の可視係数 (0.0〜1.0) を返す。
      * 加算光は背景が明るいほどコントラストを失って背景へ溶けるため、白背景では自然に非表示となる。
      */
     float getBackgroundGlowFactor() const noexcept
     {
-        if (!activeTheme.enableGlow)
-            return 0.0f;
-
-        const float bgL = HarmonicColour::toOkLab (activeTheme.background).L;
-        if (bgL <= 0.25f)
-            return 1.0f;
-        if (bgL >= 0.72f)
-            return 0.0f;
-
-        const float t = (bgL - 0.25f) / (0.72f - 0.25f);
-        return (1.0f - t) * (1.0f - t);
+        return cachedGlowFactor;
     }
 
 private:
@@ -167,7 +155,6 @@ private:
     // 最新コード遷移の声部線・リボンが奥から手前へ伸びるアニメーション進捗（線形 0.0〜1.0）
     static constexpr float kTransitionGrowthDurationSec = 0.65f;
     float latestTransitionGrowth { 1.0f };
-    double lastGrowthTimerMs { 0.0 };
 
     /**
      * 深度 Z を履歴の最大深度に対して 0.0f〜1.0f に正規化して返す
@@ -257,6 +244,7 @@ private:
     void updateSettingsModalLayout();
     void syncSettingsFromProcessor();
     void refreshUpdateCheckerState();
+    void updateUpdateStatusAppearance();
     void updatePresetSelectionUI();
     void setSettingsModalOpen (bool shouldOpen);
 
@@ -346,8 +334,29 @@ private:
     const std::array<juce::String, 12> chromaticNoteNames
         { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     
-    // 現在適用中のカラーテーマパレット（デフォルトは Dark Slate）
+    // 現在適用中のカラーテーマパレット（デフォルトは Dark Slate）および派生キャッシュ
     Theme::Palette activeTheme { Theme::getTheme (Theme::ThemeId::DarkSlate) };
+    HarmonicColour::OkLab cachedBgLab {};
+    float cachedGlowFactor { 1.0f };
+    void updateThemeDerivedCache() noexcept
+    {
+        cachedBgLab = HarmonicColour::toOkLab (activeTheme.background);
+        if (!activeTheme.enableGlow)
+        {
+            cachedGlowFactor = 0.0f;
+            return;
+        }
+
+        if (cachedBgLab.L <= 0.25f)
+            cachedGlowFactor = 1.0f;
+        else if (cachedBgLab.L >= 0.72f)
+            cachedGlowFactor = 0.0f;
+        else
+        {
+            const float t = (cachedBgLab.L - 0.25f) / (0.72f - 0.25f);
+            cachedGlowFactor = (1.0f - t) * (1.0f - t);
+        }
+    }
     juce::LookAndFeel_V4 themeLookAndFeel;
 
     // 60Hz描画ループ高速化・ゼロアロケーション用キャッシュ

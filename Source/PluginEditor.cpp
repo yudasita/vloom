@@ -89,12 +89,6 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
 
     layoutModeComboBox.addItem ("Circle of Fifths", 1);
     layoutModeComboBox.addItem ("Chromatic Circle", 2);
-    layoutModeComboBox.setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff141824));
-    layoutModeComboBox.setColour (juce::ComboBox::textColourId, juce::Colour (0xffe2e8f0));
-    layoutModeComboBox.setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff2e374d));
-    layoutModeComboBox.setColour (juce::ComboBox::buttonColourId, juce::Colour (0xff232a3b));
-    layoutModeComboBox.setColour (juce::ComboBox::arrowColourId, juce::Colour (0xff94a3b8));
-    layoutModeComboBox.setColour (juce::ComboBox::focusedOutlineColourId, juce::Colour (0xff38bdf8));
     layoutModeComboBox.onChange = [this]()
     {
         const int selectedId = layoutModeComboBox.getSelectedId();
@@ -151,10 +145,6 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         updateSettingsModalLayout();
     };
 
-    checkUpdatesButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff242c3d));
-    checkUpdatesButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff334155));
-    checkUpdatesButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffcbd5e1));
-    checkUpdatesButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xfff1f5f9));
     checkUpdatesButton.onClick = [this]()
     {
         updateChecker.startCheck (true);
@@ -169,10 +159,6 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     updateStatusLabel.setInterceptsMouseClicks (false, false);
     settingsContent.addAndMakeVisible (updateStatusLabel);
 
-    openReleaseButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff164e63));
-    openReleaseButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff0e7490));
-    openReleaseButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xff7dd3fc));
-    openReleaseButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xffe0f2fe));
     openReleaseButton.onClick = [this]()
     {
         const juce::String expectedPrefix = "https://github.com/" + updateChecker.getRepoSlug() + "/";
@@ -265,13 +251,9 @@ void VloomAudioProcessorEditor::timerCallback()
     // コード履歴キューのアニメーション更新
     chordHistory.updateAnimation (0.2f);
 
-    // 最新コード遷移の声部線・リボン伸長アニメーション更新（初回フレームは dt = 0）
-    const float growthDtSec = (lastGrowthTimerMs > 0.0)
-        ? juce::jlimit (0.0f, 0.1f, static_cast<float> ((currentTimeMs - lastGrowthTimerMs) * 0.001))
-        : 0.0f;
-    lastGrowthTimerMs = currentTimeMs;
+    // 最新コード遷移の声部線・リボン伸長アニメーション更新（初回フレームは dtSec == 0）
     if (latestTransitionGrowth < 1.0f)
-        latestTransitionGrowth = juce::jmin (1.0f, latestTransitionGrowth + growthDtSec / kTransitionGrowthDurationSec);
+        latestTransitionGrowth = juce::jmin (1.0f, latestTransitionGrowth + dtSec / kTransitionGrowthDurationSec);
 
     // 設定ドロワーの表示・非表示アニメーション更新
     const float targetModalAlpha = isSettingsModalOpen ? 1.0f : 0.0f;
@@ -311,11 +293,6 @@ void VloomAudioProcessorEditor::paint (juce::Graphics& g)
     {
         drawSettingsModalOverlay (g);
     }
-}
-
-void VloomAudioProcessorEditor::paintOverChildren (juce::Graphics& g)
-{
-    juce::ignoreUnused (g);
 }
 
 void VloomAudioProcessorEditor::drawBackgroundGuides (juce::Graphics& g)
@@ -1954,6 +1931,25 @@ juce::Colour VloomAudioProcessorEditor::applyGlowImpulse (juce::Colour base, flo
     return HarmonicColour::fromOkLab (lab, base.getFloatAlpha());
 }
 
+namespace
+{
+    void drawRadialGlow (juce::Graphics& g,
+                         juce::Point<float> center,
+                         float radius,
+                         juce::Colour baseColour,
+                         float innerAlpha,
+                         float midAlpha)
+    {
+        juce::ColourGradient glow (
+            baseColour.withAlpha (innerAlpha), center.x, center.y,
+            baseColour.withAlpha (0.0f),       center.x + radius, center.y,
+            true);
+        glow.addColour (0.45, baseColour.withAlpha (midAlpha));
+        g.setGradientFill (glow);
+        g.fillEllipse (center.x - radius, center.y - radius, radius * 2.0f, radius * 2.0f);
+    }
+}
+
 void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 {
     const auto& chordState = chordDetector.getCurrentChordState();
@@ -1998,13 +1994,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
                 const float ptHaloRadius = pitchPoint_radius * (3.1f + 2.0f * noteImp);
                 const float ptHaloAlpha0 = juce::jlimit (0.0f, 1.0f, (0.45f + 0.50f * noteImp) * glowFactor);
                 const float ptHaloAlpha1 = juce::jlimit (0.0f, 1.0f, (0.20f + 0.32f * noteImp) * glowFactor);
-                juce::ColourGradient ptGlow (
-                    glowBase.withAlpha (ptHaloAlpha0), ringPt.x, ringPt.y,
-                    glowBase.withAlpha (0.0f),         ringPt.x + ptHaloRadius, ringPt.y,
-                    true);
-                ptGlow.addColour (0.45, glowBase.withAlpha (ptHaloAlpha1));
-                g.setGradientFill (ptGlow);
-                g.fillEllipse (ringPt.x - ptHaloRadius, ringPt.y - ptHaloRadius, ptHaloRadius * 2.0f, ptHaloRadius * 2.0f);
+                drawRadialGlow (g, ringPt, ptHaloRadius, glowBase, ptHaloAlpha0, ptHaloAlpha1);
             }
 
             // コード未確定の発音中ノート（単音・経過音など）にもリング上に丸マーカーを描画
@@ -2038,13 +2028,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
                 const float glowRadius = labelCircle_size * (0.62f + 0.14f * noteImp);
                 const float labelGlowAlpha0 = juce::jlimit (0.0f, 1.0f, (0.36f + 0.18f * noteImp) * glowFactor);
                 const float labelGlowAlpha1 = juce::jlimit (0.0f, 1.0f, (0.16f + 0.08f * noteImp) * glowFactor);
-                juce::ColourGradient labelGlow (
-                    glowBase.withAlpha (labelGlowAlpha0), p.x, p.y,
-                    glowBase.withAlpha (0.0f),            p.x + glowRadius, p.y,
-                    true);
-                labelGlow.addColour (0.45, glowBase.withAlpha (labelGlowAlpha1));
-                g.setGradientFill (labelGlow);
-                g.fillEllipse (p.x - glowRadius, p.y - glowRadius, glowRadius * 2.0f, glowRadius * 2.0f);
+                drawRadialGlow (g, p, glowRadius, glowBase, labelGlowAlpha0, labelGlowAlpha1);
             }
 
             g.setFont (boldFont);
@@ -2292,11 +2276,12 @@ void VloomAudioProcessorEditor::resized()
 void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
 {
     activeTheme = Theme::getTheme (id);
+    updateThemeDerivedCache();
     settingsContent.setPalette (activeTheme);
 
     // テーマ基本色からコントロール用の中間色を導出（Dark Slate で既存配色と同等を維持）
     const juce::Colour controlBg   = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.55f);
-    const juce::Colour controlText = activeTheme.textPrimary.interpolatedWith (activeTheme.textSecondary, 0.30f);
+    const juce::Colour controlText = Theme::getControlTextColour (activeTheme);
     const juce::Colour textBoxBg   = activeTheme.background;
     const juce::Colour textBoxLine = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.20f);
     const juce::Colour buttonBg    = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.50f);
@@ -2354,18 +2339,21 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     checkUpdatesButton.setColour (juce::TextButton::buttonColourId, buttonBg);
     checkUpdatesButton.setColour (juce::TextButton::buttonOnColourId, activeTheme.drawerBorder);
     checkUpdatesButton.setColour (juce::TextButton::textColourOffId, controlText);
+    checkUpdatesButton.setColour (juce::TextButton::textColourOnId, activeTheme.textPrimary);
 
+    const juce::Colour releaseTextColour = activeTheme.isLight ? activeTheme.accent.darker (0.30f) : activeTheme.accent;
     openReleaseButton.setColour (juce::TextButton::buttonColourId, activeTheme.accent.withAlpha (0.18f));
     openReleaseButton.setColour (juce::TextButton::buttonOnColourId, activeTheme.accent.withAlpha (0.30f));
-    openReleaseButton.setColour (juce::TextButton::textColourOffId, activeTheme.isLight ? activeTheme.accent.darker (0.30f) : activeTheme.accent);
+    openReleaseButton.setColour (juce::TextButton::textColourOffId, releaseTextColour);
+    openReleaseButton.setColour (juce::TextButton::textColourOnId, releaseTextColour);
 
     resetSettingsButton.setColour (juce::TextButton::buttonColourId, buttonBg);
     resetSettingsButton.setColour (juce::TextButton::buttonOnColourId, activeTheme.drawerBorder);
     resetSettingsButton.setColour (juce::TextButton::textColourOffId, controlText);
+    resetSettingsButton.setColour (juce::TextButton::textColourOnId, activeTheme.textPrimary);
 
     updatePresetSelectionUI();
-    lastUpdateCheckerRevision = 0;
-    refreshUpdateCheckerState();
+    updateUpdateStatusAppearance();
     repaint();
 }
 
@@ -2408,7 +2396,7 @@ void VloomAudioProcessorEditor::updatePresetSelectionUI()
 
     const juce::Colour idleButtonBg = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.65f);
     const juce::Colour idleButtonOnBg = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.40f);
-    const juce::Colour labelText = activeTheme.textPrimary.interpolatedWith (activeTheme.textSecondary, 0.30f);
+    const juce::Colour labelText = Theme::getControlTextColour (activeTheme);
 
     juce::String statusLabel = "Custom";
     for (size_t i = 0; i < presetButtons.size(); ++i)
@@ -2500,9 +2488,15 @@ void VloomAudioProcessorEditor::refreshUpdateCheckerState()
 
     lastUpdateCheckerRevision = currentRevision;
     updateCheckResult = updateChecker.getResult();
-    const bool isManual = updateChecker.isLastCheckManual();
+    updateUpdateStatusAppearance();
+    updateSettingsModalLayout();
+    repaint();
+}
 
-    const bool isChecking = (updateCheckResult.status == UpdateChecker::Status::Checking);
+void VloomAudioProcessorEditor::updateUpdateStatusAppearance()
+{
+    const bool isManual    = updateChecker.isLastCheckManual();
+    const bool isChecking  = (updateCheckResult.status == UpdateChecker::Status::Checking);
     const bool isAvailable = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
 
     checkUpdatesButton.setEnabled (! isChecking);
@@ -2546,8 +2540,6 @@ void VloomAudioProcessorEditor::refreshUpdateCheckerState()
     }
 
     openReleaseButton.setVisible (isAvailable);
-    updateSettingsModalLayout();
-    repaint();
 }
 
 juce::Rectangle<float> VloomAudioProcessorEditor::SettingsContentComponent::getLayersHeaderBounds() const noexcept
@@ -2593,8 +2585,8 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
     const float baseTop    = static_cast<float> (kSettingsContentTopPad);
     const float rowStep    = static_cast<float> (kSettingsSliderRowStep);
 
-    const juce::Colour labelColour   = palette.textPrimary.interpolatedWith (palette.textSecondary, 0.30f);
-    const juce::Colour dividerColour = palette.drawerBorder.interpolatedWith (palette.drawerBackground, 0.30f);
+    const juce::Colour labelColour   = Theme::getControlTextColour (palette);
+    const juce::Colour dividerColour = Theme::getDividerColour (palette);
 
     g.setFont (juce::FontOptions (11.0f));
     g.setColour (labelColour);
@@ -2927,7 +2919,7 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
     const juce::Colour shadowColour  = activeTheme.isLight
         ? juce::Colour (0x36000000)
         : activeTheme.background.darker (0.65f);
-    const juce::Colour dividerColour = activeTheme.drawerBorder.interpolatedWith (activeTheme.drawerBackground, 0.30f);
+    const juce::Colour dividerColour = Theme::getDividerColour (activeTheme);
 
     // 1. ドロワー左外側のソフトドロップシャドウ（全画面暗転バックドロップは廃止し、ライブプレビュー性を維持）
     const float shadowWidth = 24.0f;

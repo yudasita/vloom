@@ -192,6 +192,8 @@ private:
     std::atomic<uint32_t> settingsRevision { 1 };
 
     void pushMidiEvent (const QueuedMidiEvent& event) noexcept;
+    void setSettingProperty (const juce::Identifier& key, const juce::var& value);
+    void setVisualSettingProperty (const juce::Identifier& key, const juce::var& value);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VloomAudioProcessor)
 };
