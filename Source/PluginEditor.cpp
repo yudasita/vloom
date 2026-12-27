@@ -1463,6 +1463,18 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
             ptGlow.addColour (0.45, glowBase.withAlpha (0.20f));
             g.setGradientFill (ptGlow);
             g.fillEllipse (ringPt.x - ptHaloRadius, ringPt.y - ptHaloRadius, ptHaloRadius * 2.0f, ptHaloRadius * 2.0f);
+
+            // コード未確定の発音中ノート（単音・経過音など）にもリング上に白丸マーカーを描画
+            if (!isInChord)
+            {
+                const float soundingDotRadius = pitchPoint_radius * 1.05f;
+                const float soundingDotDiameter = soundingDotRadius * 2.0f;
+                g.setColour (pointColour.withAlpha (0.92f));
+                g.fillEllipse (ringPt.x - soundingDotRadius,
+                               ringPt.y - soundingDotRadius,
+                               soundingDotDiameter,
+                               soundingDotDiameter);
+            }
         }
 
         if (!showNoteNames)
