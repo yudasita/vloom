@@ -27,7 +27,35 @@ struct Point3D
 class PerspectiveProjection
 {
 public:
+    /** 表示レイアウトモード（五度圏 / 半音環） */
+    enum class LayoutMode : int
+    {
+        CircleOfFifths = 0,
+        Chromatic = 1
+    };
+
     PerspectiveProjection() = default;
+
+    /** 表示レイアウトモード（五度圏 / 半音環）を設定する */
+    void setLayoutMode (LayoutMode mode) noexcept
+    {
+        layoutMode = mode;
+    }
+
+    LayoutMode getLayoutMode() const noexcept { return layoutMode; }
+
+    /**
+        五度圏インデックス（0〜11）を現在のレイアウトに応じた表示スロット（0〜11）へ変換する
+        - CircleOfFifths: 正規化した五度圏インデックスをそのまま返す
+        - Chromatic: ピッチクラス（0=C, 1=C#, ..., 11=B）へ全単射変換する（gcd(7, 12) == 1）
+    */
+    static int circleIndexToDisplaySlot (int circleIdx, LayoutMode mode) noexcept
+    {
+        const int normIdx = ((circleIdx % 12) + 12) % 12;
+        if (mode == LayoutMode::Chromatic)
+            return (normIdx * 7) % 12;
+        return normIdx;
+    }
 
     /**
         ウィンドウリサイズ時等に、画面中心・最前面リング半径・奥行きの強さを設定する
@@ -116,7 +144,8 @@ public:
     */
     juce::Point<float> projectCircleIndex (int circleIdx, float z, float radiusRatio = 1.0f) const noexcept
     {
-        const float angle = juce::MathConstants<float>::twoPi * static_cast<float> (circleIdx) / 12.0f;
+        const int slot = circleIndexToDisplaySlot (circleIdx, layoutMode);
+        const float angle = juce::MathConstants<float>::twoPi * static_cast<float> (slot) / 12.0f;
         return projectCirclePoint (angle, z, radiusRatio);
     }
 
@@ -124,4 +153,5 @@ private:
     juce::Point<float> vanishingPoint { 200.0f, 200.0f };
     float baseRadius { 160.0f };
     float zDepthFactor { 0.28f };
+    LayoutMode layoutMode { LayoutMode::CircleOfFifths };
 };

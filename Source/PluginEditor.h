@@ -18,6 +18,7 @@
 #include "PerspectiveProjection.h"
 #include "SplitResolution.h"
 #include "Theme.h"
+#include "UpdateChecker.h"
 #include "VoiceLeadingSolver.h"
 #include <array>
 #include <vector>
@@ -144,6 +145,11 @@ private:
     ChordHistoryQueue chordHistory { 8, 1.0f };
     PerspectiveProjection projection;
 
+    // 最新コード遷移の声部線・リボンが奥から手前へ伸びるアニメーション進捗（線形 0.0〜1.0）
+    static constexpr float kTransitionGrowthDurationSec = 0.65f;
+    float latestTransitionGrowth { 1.0f };
+    double lastGrowthTimerMs { 0.0 };
+
     /**
      * 深度 Z を履歴の最大深度に対して 0.0f〜1.0f に正規化して返す
      */
@@ -170,17 +176,19 @@ private:
     void drawSplitResolutionSurfaces (juce::Graphics& g,
                                       const std::deque<ChordEvent>& chords,
                                       const std::vector<SplitResolution::Resolution>& splitResolutions);
-    void drawPairSurfaces (juce::Graphics& g,
-                           const IntervalSurface::TransitionContext& ctx,
-                           const ChordEvent& fromChord,
-                           const ChordEvent& toChord,
-                           std::vector<VoiceLeadingConnection>& rawGroup);
+    std::vector<std::pair<int, int>> drawPairSurfaces (juce::Graphics& g,
+                                                       const IntervalSurface::TransitionContext& ctx,
+                                                       const ChordEvent& fromChord,
+                                                       const ChordEvent& toChord,
+                                                       std::vector<VoiceLeadingConnection>& rawGroup,
+                                                       bool tritoneOnly);
     void drawConvergenceSurfaces (juce::Graphics& g,
                                   const IntervalSurface::TransitionContext& ctx,
                                   const ChordEvent& fromChord,
                                   const ChordEvent& toChord,
                                   const std::vector<VoiceLeadingConnection>& rawGroup,
-                                  const std::vector<SplitResolution::Resolution>& splitResolutions);
+                                  const std::vector<SplitResolution::Resolution>& splitResolutions,
+                                  const std::vector<std::pair<int, int>>& claimedPairs);
     void drawIntervalSurface (juce::Graphics& g,
                               const IntervalSurface::Style& style,
                               const IntervalSurface::Quad& quad);
@@ -212,15 +220,25 @@ private:
                                        float toZ,
                                        float fromAlpha,
                                        float toAlpha,
-                                       bool isLatestTransition);
+                                       bool isLatestTransition,
+                                       float growthProgress = 1.0f,
+                                       float retractProgress = 0.0f);
     void drawForegroundChordLayer (juce::Graphics& g);
     void drawChordRingAndPolygon (juce::Graphics& g, const ChordEvent& chord, float effectiveAlpha, bool isForeground);
+    juce::String getNoteNameForCircleIndex (int circleIdx) const;
+
+    /**
+     * 発光インパルス（0.0f〜1.0f）に応じて OKLab 明度上昇と微かな白混色を適用した色を返す
+     */
+    juce::Colour applyGlowImpulse (juce::Colour base, float impulse) const noexcept;
 
     // 設定パネル（右上歯車アイコン＆右端半透明サイドドロワー）描画・制御ヘルパー
     void drawSettingsGearButton (juce::Graphics& g);
     void drawSettingsModalOverlay (juce::Graphics& g);
     void updateSettingsModalLayout();
     void syncSettingsFromProcessor();
+    void refreshUpdateCheckerState();
+    void updatePresetSelectionUI();
     void setSettingsModalOpen (bool shouldOpen);
 
     bool isSettingsModalOpen { false };
@@ -228,6 +246,11 @@ private:
     bool isCloseButtonHovered { false };
     float settingsModalAlpha { 0.0f };
     uint32_t lastSyncedSettingsRevision { 0 };
+
+    // GitHub Releases 連携による非同期アップデート確認
+    UpdateChecker updateChecker { ProjectInfo::versionString };
+    uint32_t lastUpdateCheckerRevision { 0 };
+    UpdateChecker::Result updateCheckResult;
 
     juce::Rectangle<float> gearButtonBounds;
     juce::Rectangle<float> modalCardBounds;
@@ -244,6 +267,9 @@ private:
         void setExpanded (bool shouldExpand);
         bool isExpanded() const noexcept { return expanded; }
         void setPalette (const Theme::Palette& newPalette);
+        int getUpdatesSectionTop() const noexcept;
+
+        void setCurrentPresetName (const juce::String& name);
 
         std::function<void()> onToggleDisplayLayers;
 
@@ -253,12 +279,16 @@ private:
         Theme::Palette palette { Theme::getTheme (Theme::ThemeId::DarkSlate) };
         bool expanded { false };
         bool isLayersHeaderHovered { false };
+        juce::String currentPresetName { "Standard" };
     };
 
     juce::ComboBox themeComboBox;
     juce::Slider historySizeSlider;
     juce::Slider quantizeWindowSlider;
     juce::Slider arpeggioThresholdSlider;
+    juce::ComboBox layoutModeComboBox;
+
+    std::array<juce::TextButton, 4> presetButtons;
 
     juce::ToggleButton showIntervalSurfacesToggle { "Interval Ribbons" };
     juce::ToggleButton showVoiceLeadingToggle { "Voice Leading Lines" };
@@ -266,6 +296,10 @@ private:
     juce::ToggleButton showGuidesToggle { "Background Guides" };
     juce::ToggleButton showNoteNamesToggle { "Note Name Labels" };
     juce::ToggleButton showGuideDotsToggle { "12 Guide Dots" };
+
+    juce::TextButton checkUpdatesButton { "Check for Updates" };
+    juce::Label updateStatusLabel;
+    juce::TextButton openReleaseButton { "Open Release Page" };
 
     SettingsContentComponent settingsContent;
     juce::Viewport settingsViewport;
@@ -288,6 +322,10 @@ private:
     // 五度圏順（Cから時計回り）の音名
     const juce::StringArray circleNoteNames
         { "C", "G", "D", "A", "E", "B", "Gb", "Db", "Ab", "Eb", "Bb", "F" };
+
+    // 半音環順（ピッチクラス 0=C から時計回り）の音名
+    const std::array<juce::String, 12> chromaticNoteNames
+        { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     
     // 現在適用中のカラーテーマパレット（デフォルトは Dark Slate）
     Theme::Palette activeTheme { Theme::getTheme (Theme::ThemeId::DarkSlate) };
@@ -302,6 +340,12 @@ private:
         std::vector<VoiceLeadingConnection> connections;
     };
     MultiGenVoiceLeadingCache voiceLeadingCache;
+
+    // 打鍵・コード確定時の発光インパルス＆指数減衰エンベロープ（60Hz timerCallback で更新）
+    std::array<float, 12> noteAttackImpulse {};
+    std::array<bool, 12> prevSoundingState {};
+    float chordAttackImpulse { 0.0f };
+    double lastTimerTimeMs { 0.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VloomAudioProcessorEditor)
 };

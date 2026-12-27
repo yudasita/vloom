@@ -85,6 +85,7 @@ public:
     static constexpr int defaultMaxHistorySize = 8;
     static constexpr double defaultQuantizeWindowMs = 60.0;
     static constexpr double defaultArpeggioThresholdMs = 450.0;
+    static constexpr int defaultLayoutMode = 0; // 0 = 五度圏 (CircleOfFifths), 1 = 半音環 (Chromatic)
 
     static constexpr bool defaultShowIntervalSurfaces = true;
     static constexpr bool defaultShowVoiceLeading = true;
@@ -95,6 +96,30 @@ public:
 
     static constexpr int defaultThemeId = static_cast<int> (Theme::ThemeId::DarkSlate);
 
+    // 表示プリセット定義（タイミング系スライダーはプリセットから独立管理）
+    // 将来的にテーマ (#33)・レイアウト (#72)・自動露出 (#98) 等をこの構造体と applyPreset() に追加する
+    struct DisplayPreset
+    {
+        const char* id;
+        const char* displayName;
+        bool showIntervalSurfaces;
+        bool showVoiceLeading;
+        bool showPastChords;
+        bool showGuides;
+        bool showNoteNames;
+        bool showGuideDots;
+    };
+
+    static constexpr const char* defaultPresetId = "standard";
+    static constexpr const char* customPresetId  = "custom";
+
+    static const std::array<DisplayPreset, 4>& getDisplayPresets() noexcept;
+    static const DisplayPreset* findPresetById (const juce::String& presetId) noexcept;
+
+    juce::String getPresetId() const;
+    juce::String detectMatchingPresetId() const;
+    void applyPreset (const juce::String& presetId);
+
     int getMaxHistorySize() const noexcept;
     void setMaxHistorySize (int size);
 
@@ -103,6 +128,9 @@ public:
 
     double getArpeggioThresholdMs() const noexcept;
     void setArpeggioThresholdMs (double ms);
+
+    int getLayoutMode() const noexcept;
+    void setLayoutMode (int mode);
 
     bool getShowIntervalSurfaces() const noexcept;
     void setShowIntervalSurfaces (bool show);

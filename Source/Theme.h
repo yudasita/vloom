@@ -166,7 +166,7 @@ namespace Theme
                     juce::Colour (0x24ffffff), // guideGrid（中心クロスヘア・ガイド目盛）
                     juce::Colour (0xff5a6378), // inactiveNote（未発音の音名テキスト）
                     juce::Colour (0xff252b38), // inactiveDot（未発音の12音ガイドドット）
-                    juce::Colour (0xffff5a5f), // pointRoot（ルート音: コーラルアクセント）
+                    juce::Colour (0xffb05cff), // pointRoot（ルート音: 視認性の高いビビッド・ラベンダー）
                     juce::Colour (0xfff1f5f9), // pointNormal（通常の構成音: クリーンオフホワイト）
                     juce::Colour (0xff38bdf8), // accent（UI・発光アクセント）
                     juce::Colour (0xff7dd3fc), // pivotStart（共通音保持ライン始点）
