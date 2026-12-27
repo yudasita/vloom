@@ -172,41 +172,12 @@ void VloomAudioProcessor::emitClearTrigger (int sampleOffset) noexcept
     }
 }
 
-bool VloomAudioProcessor::isKeyswitchNoteHeld (int noteNumber) const noexcept
-{
-    if (noteNumber < 0 || noteNumber >= 128)
-        return false;
-
-    const auto wordIndex = static_cast<size_t> (noteNumber >> 6);
-    const uint64_t bit = uint64_t { 1 } << (noteNumber & 63);
-    return (heldKeyswitchNotes[wordIndex] & bit) != 0;
-}
-
-void VloomAudioProcessor::setKeyswitchNoteHeld (int noteNumber, bool isHeld) noexcept
-{
-    if (noteNumber < 0 || noteNumber >= 128)
-        return;
-
-    const auto wordIndex = static_cast<size_t> (noteNumber >> 6);
-    const uint64_t bit = uint64_t { 1 } << (noteNumber & 63);
-    if (isHeld)
-        heldKeyswitchNotes[wordIndex] |= bit;
-    else
-        heldKeyswitchNotes[wordIndex] &= ~bit;
-}
-
-void VloomAudioProcessor::clearHeldKeyswitchNotes() noexcept
-{
-    heldKeyswitchNotes = {};
-}
-
 void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     buffer.clear();
 
     if (resetClearTrackingRequested.exchange (false, std::memory_order_acquire))
     {
-        clearHeldKeyswitchNotes();
         clearCcWasHigh = false;
     }
 
@@ -214,7 +185,6 @@ void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (configRevision != lastObservedClearConfigRevision)
     {
         lastObservedClearConfigRevision = configRevision;
-        // 設定変更時は前回 CC 状態をリセットする（押下中キースイッチの NoteOff 消費は維持）
         clearCcWasHigh = false;
     }
 
@@ -234,36 +204,20 @@ void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
         if (message.isNoteOn())
         {
-            const int noteNumber = message.getNoteNumber();
-            if (clearMode == ClearMidiTriggerMode::Keyswitch && noteNumber == clearTargetNumber)
-            {
-                setKeyswitchNoteHeld (noteNumber, true);
-                emitClearTrigger (sampleOffset);
-                continue;
-            }
-
             event.type = QueuedMidiEvent::Type::noteOn;
-            event.noteOrController = static_cast<uint8_t> (noteNumber);
+            event.noteOrController = static_cast<uint8_t> (message.getNoteNumber());
             event.value = static_cast<uint8_t> (message.getVelocity());
             pushMidiEvent (event);
         }
         else if (message.isNoteOff())
         {
-            const int noteNumber = message.getNoteNumber();
-            if (isKeyswitchNoteHeld (noteNumber))
-            {
-                setKeyswitchNoteHeld (noteNumber, false);
-                continue;
-            }
-
             event.type = QueuedMidiEvent::Type::noteOff;
-            event.noteOrController = static_cast<uint8_t> (noteNumber);
+            event.noteOrController = static_cast<uint8_t> (message.getNoteNumber());
             event.value = static_cast<uint8_t> (message.getVelocity());
             pushMidiEvent (event);
         }
         else if (message.isAllNotesOff() || message.isAllSoundOff())
         {
-            clearHeldKeyswitchNotes();
             clearCcWasHigh = false;
             event.type = QueuedMidiEvent::Type::allNotesOff;
             pushMidiEvent (event);
@@ -274,7 +228,6 @@ void VloomAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             const int ctrlVal = message.getControllerValue();
             if (ctrlNum == 120 || ctrlNum == 121 || ctrlNum == 123)
             {
-                clearHeldKeyswitchNotes();
                 clearCcWasHigh = false;
                 event.type = QueuedMidiEvent::Type::allNotesOff;
                 pushMidiEvent (event);

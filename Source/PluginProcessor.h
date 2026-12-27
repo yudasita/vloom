@@ -100,14 +100,13 @@ public:
     enum class ClearMidiTriggerMode : int
     {
         Off = 0,
-        ControlChange = 1,
-        Keyswitch = 2
+        ControlChange = 1
     };
 
     static constexpr int defaultClearMidiTriggerMode = static_cast<int> (ClearMidiTriggerMode::Off);
-    static constexpr int defaultClearMidiTriggerNumber = 36; // C1 (middle C = C3)
+    static constexpr int defaultClearMidiTriggerNumber = 16; // MIDI CC 番号 (0〜127)
 
-    static int clampClearMidiTriggerMode (int raw) noexcept { return juce::jlimit (0, 2, raw); }
+    static int clampClearMidiTriggerMode (int raw) noexcept { return (raw == static_cast<int> (ClearMidiTriggerMode::ControlChange)) ? 1 : 0; }
     static int clampClearMidiTriggerNumber (int raw) noexcept { return juce::jlimit (0, 127, raw); }
 
     // 表示プリセット定義（カラーテーマおよびタイミング系スライダーはプリセットから独立管理）
@@ -223,13 +222,9 @@ private:
     // オーディオスレッド専用状態（processBlock 内でのみ更新）
     uint32_t lastObservedClearConfigRevision { 0 };
     bool clearCcWasHigh { false };
-    std::array<uint64_t, 2> heldKeyswitchNotes {};
 
     bool pushMidiEvent (const QueuedMidiEvent& event) noexcept;
     void emitClearTrigger (int sampleOffset) noexcept;
-    bool isKeyswitchNoteHeld (int noteNumber) const noexcept;
-    void setKeyswitchNoteHeld (int noteNumber, bool isHeld) noexcept;
-    void clearHeldKeyswitchNotes() noexcept;
     void setSettingProperty (const juce::Identifier& key, const juce::var& value);
     void setVisualSettingProperty (const juce::Identifier& key, const juce::var& value);
 

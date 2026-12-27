@@ -123,10 +123,9 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
     configureToggle (showNoteNamesToggle, &VloomAudioProcessor::setShowNoteNames);
     configureToggle (showGuideDotsToggle, &VloomAudioProcessor::setShowGuideDots);
 
-    // 表示クリア用 MIDI トリガー設定（プリセット対象外）
+    // 表示クリア用 MIDI トリガー設定（CC 限定・プリセット対象外）
     clearTriggerModeComboBox.addItem ("Off", 1);
     clearTriggerModeComboBox.addItem ("CC", 2);
-    clearTriggerModeComboBox.addItem ("Keyswitch (Note)", 3);
     clearTriggerModeComboBox.onChange = [this]()
     {
         const int selectedId = clearTriggerModeComboBox.getSelectedId();
@@ -136,36 +135,49 @@ VloomAudioProcessorEditor::VloomAudioProcessorEditor (VloomAudioProcessor& p)
         const int mode = VloomAudioProcessor::clampClearMidiTriggerMode (selectedId - 1);
         audioProcessor.setClearMidiTriggerMode (mode);
         settingsContent.setClearTriggerMode (mode);
-        clearTriggerNumberSlider.updateText();
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
         updateSettingsModalLayout();
     };
     settingsContent.addAndMakeVisible (clearTriggerModeComboBox);
 
-    clearTriggerNumberSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    clearTriggerNumberSlider.setRange (0.0, 127.0, 1.0);
-    clearTriggerNumberSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 22);
-    clearTriggerNumberSlider.textFromValueFunction = [this] (double value) -> juce::String
+    clearTriggerNumberEditor.setMultiLine (false);
+    clearTriggerNumberEditor.setReturnKeyStartsNewLine (false);
+    clearTriggerNumberEditor.setInputRestrictions (3, "0123456789");
+    clearTriggerNumberEditor.setSelectAllWhenFocused (true);
+    clearTriggerNumberEditor.setJustification (juce::Justification::centredLeft);
+    clearTriggerNumberEditor.setFont (juce::FontOptions (12.0f));
+    clearTriggerNumberEditor.onTextChange = [this]()
     {
-        const int num = juce::jlimit (0, 127, static_cast<int> (std::round (value)));
-        if (audioProcessor.getClearMidiTriggerMode() == static_cast<int> (VloomAudioProcessor::ClearMidiTriggerMode::Keyswitch))
-            return juce::String (num) + " (" + juce::MidiMessage::getMidiNoteName (num, true, true, 3) + ")";
-        return "CC " + juce::String (num);
+        const auto text = clearTriggerNumberEditor.getText().trim();
+        if (text.isNotEmpty())
+        {
+            const int clamped = VloomAudioProcessor::clampClearMidiTriggerNumber (text.getIntValue());
+            audioProcessor.setClearMidiTriggerNumber (clamped);
+            lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
+        }
     };
-    clearTriggerNumberSlider.valueFromTextFunction = [] (const juce::String& text) -> double
+    auto commitClearCcNumber = [this]()
     {
-        auto trimmed = text.trim();
-        if (trimmed.toUpperCase().startsWith ("CC"))
-            trimmed = trimmed.substring (2).trimStart();
-        return static_cast<double> (juce::jlimit (0, 127, trimmed.getIntValue()));
-    };
-    clearTriggerNumberSlider.onValueChange = [this]()
-    {
-        const int newNum = static_cast<int> (std::round (clearTriggerNumberSlider.getValue()));
-        audioProcessor.setClearMidiTriggerNumber (newNum);
+        const auto text = clearTriggerNumberEditor.getText().trim();
+        const int targetNum = text.isEmpty()
+            ? audioProcessor.getClearMidiTriggerNumber()
+            : VloomAudioProcessor::clampClearMidiTriggerNumber (text.getIntValue());
+        audioProcessor.setClearMidiTriggerNumber (targetNum);
+        clearTriggerNumberEditor.setText (juce::String (targetNum), juce::dontSendNotification);
         lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
     };
-    settingsContent.addAndMakeVisible (clearTriggerNumberSlider);
+    clearTriggerNumberEditor.onReturnKey = [this, commitClearCcNumber]()
+    {
+        commitClearCcNumber();
+        clearTriggerNumberEditor.giveAwayKeyboardFocus();
+    };
+    clearTriggerNumberEditor.onFocusLost = commitClearCcNumber;
+    clearTriggerNumberEditor.onEscapeKey = [this]()
+    {
+        clearTriggerNumberEditor.setText (juce::String (audioProcessor.getClearMidiTriggerNumber()), juce::dontSendNotification);
+        clearTriggerNumberEditor.giveAwayKeyboardFocus();
+    };
+    settingsContent.addAndMakeVisible (clearTriggerNumberEditor);
 
     const auto& presets = VloomAudioProcessor::getDisplayPresets();
     for (size_t i = 0; i < presetButtons.size(); ++i)
@@ -2361,7 +2373,6 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleSlider (historySizeSlider);
     styleSlider (quantizeWindowSlider);
     styleSlider (arpeggioThresholdSlider);
-    styleSlider (clearTriggerNumberSlider);
 
     auto styleToggle = [&] (juce::ToggleButton& toggle)
     {
@@ -2390,6 +2401,14 @@ void VloomAudioProcessorEditor::applyTheme (Theme::ThemeId id)
     styleComboBox (themeComboBox);
     styleComboBox (layoutModeComboBox);
     styleComboBox (clearTriggerModeComboBox);
+
+    clearTriggerNumberEditor.setColour (juce::TextEditor::backgroundColourId, textBoxBg);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::textColourId, activeTheme.textPrimary);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::outlineColourId, textBoxLine);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::focusedOutlineColourId, activeTheme.accent);
+    clearTriggerNumberEditor.setColour (juce::TextEditor::highlightColourId, activeTheme.accent.withAlpha (0.28f));
+    clearTriggerNumberEditor.setColour (juce::TextEditor::highlightedTextColourId, activeTheme.textPrimary);
+    clearTriggerNumberEditor.applyColourToAllText (activeTheme.textPrimary, true);
 
     themeLookAndFeel.setColour (juce::PopupMenu::backgroundColourId, activeTheme.drawerBackground);
     themeLookAndFeel.setColour (juce::PopupMenu::textColourId, activeTheme.textPrimary);
@@ -2453,8 +2472,8 @@ void VloomAudioProcessorEditor::syncSettingsFromProcessor()
     const int clearNumber = audioProcessor.getClearMidiTriggerNumber();
     clearTriggerModeComboBox.setSelectedId (clearMode + 1, juce::dontSendNotification);
     settingsContent.setClearTriggerMode (clearMode);
-    clearTriggerNumberSlider.setValue (static_cast<double> (clearNumber), juce::dontSendNotification);
-    clearTriggerNumberSlider.updateText();
+    if (! clearTriggerNumberEditor.hasKeyboardFocus (true))
+        clearTriggerNumberEditor.setText (juce::String (clearNumber), juce::dontSendNotification);
 
     updatePresetSelectionUI();
     lastSyncedSettingsRevision = audioProcessor.getSettingsRevision();
@@ -2800,10 +2819,9 @@ void VloomAudioProcessorEditor::SettingsContentComponent::paint (juce::Graphics&
             + static_cast<float> (kSettingsMidiClearHeaderTopGap + kSettingsMidiClearHeaderH
                                   + kSettingsMidiClearCtrlTopGap + kSettingsMidiClearComboH
                                   + kSettingsMidiClearNumberGap);
-        const bool isKeyswitch = (clearTriggerMode == static_cast<int> (VloomAudioProcessor::ClearMidiTriggerMode::Keyswitch));
         g.setFont (juce::FontOptions (11.0f));
         g.setColour (labelColour);
-        g.drawText (isKeyswitch ? "Note (Keyswitch)" : "CC Number",
+        g.drawText ("CC Number (0-127)",
                     juce::Rectangle<float> (contentX,
                                             numberLabelTop,
                                             contentW,
@@ -2931,7 +2949,7 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
         const bool showClearNumber = (audioProcessor.getClearMidiTriggerMode()
                                       != static_cast<int> (VloomAudioProcessor::ClearMidiTriggerMode::Off));
         clearTriggerModeComboBox.setVisible (true);
-        clearTriggerNumberSlider.setVisible (showClearNumber);
+        clearTriggerNumberEditor.setVisible (showClearNumber);
 
         const bool showOpenReleaseBtn = (updateCheckResult.status == UpdateChecker::Status::UpdateAvailable);
         openReleaseButton.setVisible (showOpenReleaseBtn);
@@ -2988,7 +3006,7 @@ void VloomAudioProcessorEditor::updateSettingsModalLayout()
 
             clearTriggerModeComboBox.setBounds (contentX, midiClearComboY, contentW, kSettingsMidiClearComboH);
             if (showClearNumber)
-                clearTriggerNumberSlider.setBounds (contentX, midiClearNumberSliderY, contentW, kSettingsMidiClearNumberSliderH);
+                clearTriggerNumberEditor.setBounds (contentX, midiClearNumberSliderY, contentW, kSettingsMidiClearNumberSliderH);
 
             checkUpdatesButton.setBounds (contentX, updatesBtnY, contentW, kSettingsUpdatesBtnH);
             updateStatusLabel.setBounds (contentX, updatesStatusY, contentW, kSettingsUpdatesStatusH);
@@ -3037,34 +3055,24 @@ void VloomAudioProcessorEditor::drawClearButton (juce::Graphics& g)
 
     const juce::Point<float> c = clearButtonBounds.getCentre();
     const float s = clearButtonBounds.getWidth();
-    const float strokeW = juce::jmax (1.25f, s * 0.052f);
+    const float strokeW = juce::jmax (1.35f, s * 0.056f);
     const juce::PathStrokeType stroke (strokeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
-    juce::Path trashPath;
-    // フタのバー
-    const float lidY = c.y - s * 0.15f;
-    trashPath.startNewSubPath (c.x - s * 0.24f, lidY);
-    trashPath.lineTo (c.x + s * 0.24f, lidY);
+    // 円環上から中心へ向かう 8 本の等間隔ライン（収束・消去アイコン）
+    juce::Path clearIconPath;
+    constexpr int numSpokes = 8;
+    const float outerRadius = s * 0.29f;
+    const float innerRadius = s * 0.105f;
+    for (int i = 0; i < numSpokes; ++i)
+    {
+        const float angle = juce::MathConstants<float>::twoPi * static_cast<float> (i) / static_cast<float> (numSpokes);
+        const float cosA = std::cos (angle);
+        const float sinA = std::sin (angle);
+        clearIconPath.startNewSubPath (c.x + cosA * outerRadius, c.y + sinA * outerRadius);
+        clearIconPath.lineTo (c.x + cosA * innerRadius, c.y + sinA * innerRadius);
+    }
 
-    // フタの持ち手
-    trashPath.startNewSubPath (c.x - s * 0.09f, lidY);
-    trashPath.lineTo (c.x - s * 0.07f, c.y - s * 0.24f);
-    trashPath.lineTo (c.x + s * 0.07f, c.y - s * 0.24f);
-    trashPath.lineTo (c.x + s * 0.09f, lidY);
-
-    // 本体（上開きの台形）
-    trashPath.startNewSubPath (c.x - s * 0.18f, lidY);
-    trashPath.lineTo (c.x - s * 0.145f, c.y + s * 0.24f);
-    trashPath.lineTo (c.x + s * 0.145f, c.y + s * 0.24f);
-    trashPath.lineTo (c.x + s * 0.18f, lidY);
-
-    // 本体の縦スリット 2 本
-    trashPath.startNewSubPath (c.x - s * 0.06f, c.y - s * 0.04f);
-    trashPath.lineTo (c.x - s * 0.05f, c.y + s * 0.14f);
-    trashPath.startNewSubPath (c.x + s * 0.06f, c.y - s * 0.04f);
-    trashPath.lineTo (c.x + s * 0.05f, c.y + s * 0.14f);
-
-    g.strokePath (trashPath, stroke);
+    g.strokePath (clearIconPath, stroke);
 
     // ホバー時にテーマ調和の軽量ツールチップを表示
     if (isClearButtonHovered && visibilityAlpha > 0.5f)

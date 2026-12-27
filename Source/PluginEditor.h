@@ -313,7 +313,7 @@ private:
     juce::ToggleButton showGuideDotsToggle { "12 Guide Dots" };
 
     juce::ComboBox clearTriggerModeComboBox;
-    juce::Slider clearTriggerNumberSlider;
+    juce::TextEditor clearTriggerNumberEditor;
 
     juce::TextButton checkUpdatesButton { "Check for Updates" };
     juce::Label updateStatusLabel;
