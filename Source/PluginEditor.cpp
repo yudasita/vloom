@@ -1623,7 +1623,8 @@ void VloomAudioProcessorEditor::fillSurfaceWithAurora (
         return;
 
     const float sheenBoost = 1.0f + 1.50f * attackImp;
-    const float sheenAlpha = juce::jlimit (0.0f, 0.82f, kSheenAlphaScale * sheenDepthFade * sheenBoost * std::max (fill.alphaStart, fill.alphaEnd));
+    const float glowFactor = getBackgroundGlowFactor();
+    const float sheenAlpha = juce::jlimit (0.0f, 0.82f, kSheenAlphaScale * glowFactor * sheenDepthFade * sheenBoost * std::max (fill.alphaStart, fill.alphaEnd));
     if (sheenAlpha < 0.003f)
         return;
 
@@ -1824,23 +1825,37 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         g.drawLine (line, width);
     };
 
-    // Layer 1: 最外層ロングテール裾野（大気中に広がる極めて淡い超広域オーラ）
-    // 中心から外側へ向けて幅が指数的・幾何級数的に広がる比率を維持したまま、全体をスマートに縮小
-    const float wideTailWidth = strokeWidth * (conn.isBassLine() ? 5.2f : 4.5f) * (1.0f + avgBlur * 0.70f);
-    drawGradientLayer (wideTailWidth, 0.065f + fromBlur * 0.055f, 0.085f + toBlur * 0.050f);
+    const float glowFactor = getBackgroundGlowFactor();
 
-    // Layer 2: 外層ソフトハロー（ロングテールの中間裾野を滑らかに繋ぐ柔らかい光彩）
-    const float haloWidth = strokeWidth * (conn.isBassLine() ? 2.8f : 2.4f) * (1.0f + avgBlur * 0.55f);
-    drawGradientLayer (haloWidth, 0.15f + fromBlur * 0.11f, 0.19f + toBlur * 0.09f);
+    if (glowFactor > 0.01f)
+    {
+        // Layer 1: 最外層ロングテール裾野（大気中に広がる極めて淡い超広域オーラ）
+        // 中心から外側へ向けて幅が指数的・幾何級数的に広がる比率を維持したまま、全体をスマートに縮小
+        const float wideTailWidth = strokeWidth * (conn.isBassLine() ? 5.2f : 4.5f) * (1.0f + avgBlur * 0.70f);
+        drawGradientLayer (wideTailWidth,
+                           (0.065f + fromBlur * 0.055f) * glowFactor,
+                           (0.085f + toBlur * 0.050f) * glowFactor);
 
-    // Layer 3: 中間層ソフトガウスローブ（ボケの中核を担う充実した光帯）
-    const float bloomWidth = strokeWidth * (conn.isBassLine() ? 1.55f : 1.35f) * (1.0f + avgBlur * 0.38f);
-    drawGradientLayer (bloomWidth, 0.36f + fromBlur * 0.08f, 0.44f + toBlur * 0.07f);
+        // Layer 2: 外層ソフトハロー（ロングテールの中間裾野を滑らかに繋ぐ柔らかい光彩）
+        const float haloWidth = strokeWidth * (conn.isBassLine() ? 2.8f : 2.4f) * (1.0f + avgBlur * 0.55f);
+        drawGradientLayer (haloWidth,
+                           (0.15f + fromBlur * 0.11f) * glowFactor,
+                           (0.19f + toBlur * 0.09f) * glowFactor);
 
-    // Layer 4: メインのカラー光線ビーム（奥ではエッジの鋭さを落として周囲のボケに溶け込ませる）
-    drawGradientLayer (strokeWidth * 0.75f * (1.0f + avgBlur * 0.15f),
-                       0.85f * (1.0f - fromBlur * 0.45f),
-                       0.95f * (1.0f - toBlur   * 0.45f));
+        // Layer 3: 中間層ソフトガウスローブ（ボケの中核を担う充実した光帯）
+        const float bloomWidth = strokeWidth * (conn.isBassLine() ? 1.55f : 1.35f) * (1.0f + avgBlur * 0.38f);
+        drawGradientLayer (bloomWidth,
+                           (0.36f + fromBlur * 0.08f) * glowFactor,
+                           (0.44f + toBlur * 0.07f) * glowFactor);
+    }
+
+    // Layer 4: メインのカラー線（明背景では滲みのないクリーンな線幅に整える）
+    const float mainLineWidth = (glowFactor > 0.01f)
+        ? (strokeWidth * 0.75f * (1.0f + avgBlur * 0.15f))
+        : (strokeWidth * 0.88f);
+    drawGradientLayer (mainLineWidth,
+                       0.85f * (1.0f - fromBlur * (glowFactor > 0.01f ? 0.45f : 0.25f)),
+                       0.95f * (1.0f - toBlur   * (glowFactor > 0.01f ? 0.45f : 0.25f)));
 
     // Layer 5: 中心高エネルギーコア（手前はシャープなピントの芯、奥に行くほどボケて消失する）
     const float coreWidth = std::max (0.6f, strokeWidth * 0.30f);
@@ -1884,7 +1899,7 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
     g.drawLine (line, coreWidth);
 
     // Layer 6: 端点（音ノードとの接続部／伸長中は先端）の結合グロー
-    if (isLatestTransition)
+    if (isLatestTransition && glowFactor > 0.01f)
     {
         const float dotGlowRadius = strokeWidth * (1.35f + 0.45f * attackImp);
         const int tipIdx = isGrowing
@@ -1894,7 +1909,7 @@ void VloomAudioProcessorEditor::drawSingleVoiceLeadingThread (
         const float tipAlpha = isGrowing
             ? (finalFromAlpha + (finalToAlpha - finalFromAlpha) * e)
             : finalToAlpha;
-        const float dotGlowAlpha = juce::jlimit (0.0f, 1.0f, tipAlpha * (0.32f + 0.42f * attackImp));
+        const float dotGlowAlpha = juce::jlimit (0.0f, 1.0f, tipAlpha * (0.32f + 0.42f * attackImp) * glowFactor);
         g.setColour (threadBaseColours[static_cast<size_t> (tipIdx)].withMultipliedAlpha (dotGlowAlpha));
         g.fillEllipse (drawEndPt.x - dotGlowRadius, drawEndPt.y - dotGlowRadius, dotGlowRadius * 2.0f, dotGlowRadius * 2.0f);
     }
@@ -1922,9 +1937,9 @@ juce::Colour VloomAudioProcessorEditor::applyGlowImpulse (juce::Colour base, flo
     HarmonicColour::OkLab lab = HarmonicColour::toOkLab (base);
     if (activeTheme.isLight)
     {
-        // ライト背景では彩度を上げつつ明度をわずかに引き締めて鮮やかに際立たせる
-        lab.L = std::min (lab.L, std::max (0.30f, lab.L - 0.14f * imp));
-        const float chromaBoost = 1.0f + 0.45f * imp;
+        // ライト背景では黒ずみを防ぐため明度変化をごく控えめにし、彩度だけ上品に押し出す
+        lab.L = std::min (lab.L, std::max (0.28f, lab.L - 0.05f * imp));
+        const float chromaBoost = 1.0f + 0.25f * imp;
         lab.a *= chromaBoost;
         lab.b *= chromaBoost;
     }
@@ -1961,6 +1976,7 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 
     // 最前面（Z=0）の発音中ノート頂点オーラおよび外周12音名ラベルを描画
     const bool showNoteNames = audioProcessor.getShowNoteNames();
+    const float glowFactor = getBackgroundGlowFactor();
     const juce::Font regularFont (juce::FontOptions (labelCircle_fontsize, juce::Font::plain));
     const juce::Font boldFont    (juce::FontOptions (labelCircle_fontsize * 1.06f, juce::Font::bold));
 
@@ -1973,22 +1989,25 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 
         if (isSounding)
         {
-            const juce::Colour glowBase = applyGlowImpulse (isBass ? activeTheme.pointRoot : activeTheme.accent, noteImp);
-
-            // リング上の頂点ポイントに発音中の光彩オーラを付与（音名ラベル非表示時でも維持）
             const auto ringPt = projection.projectCircleIndex (i, 0.0f, 1.0f);
-            const float ptHaloRadius = pitchPoint_radius * (3.1f + 2.0f * noteImp);
-            const float ptHaloAlpha0 = juce::jlimit (0.0f, 1.0f, 0.45f + 0.50f * noteImp);
-            const float ptHaloAlpha1 = juce::jlimit (0.0f, 1.0f, 0.20f + 0.32f * noteImp);
-            juce::ColourGradient ptGlow (
-                glowBase.withAlpha (ptHaloAlpha0), ringPt.x, ringPt.y,
-                glowBase.withAlpha (0.0f),         ringPt.x + ptHaloRadius, ringPt.y,
-                true);
-            ptGlow.addColour (0.45, glowBase.withAlpha (ptHaloAlpha1));
-            g.setGradientFill (ptGlow);
-            g.fillEllipse (ringPt.x - ptHaloRadius, ringPt.y - ptHaloRadius, ptHaloRadius * 2.0f, ptHaloRadius * 2.0f);
 
-            // コード未確定の発音中ノート（単音・経過音など）にもリング上に白丸マーカーを描画
+            // リング上の頂点ポイントに発音中の光彩オーラを付与（音名ラベル非表示時でも維持、明背景では自然に非表示）
+            if (glowFactor > 0.01f)
+            {
+                const juce::Colour glowBase = applyGlowImpulse (isBass ? activeTheme.pointRoot : activeTheme.accent, noteImp);
+                const float ptHaloRadius = pitchPoint_radius * (3.1f + 2.0f * noteImp);
+                const float ptHaloAlpha0 = juce::jlimit (0.0f, 1.0f, (0.45f + 0.50f * noteImp) * glowFactor);
+                const float ptHaloAlpha1 = juce::jlimit (0.0f, 1.0f, (0.20f + 0.32f * noteImp) * glowFactor);
+                juce::ColourGradient ptGlow (
+                    glowBase.withAlpha (ptHaloAlpha0), ringPt.x, ringPt.y,
+                    glowBase.withAlpha (0.0f),         ringPt.x + ptHaloRadius, ringPt.y,
+                    true);
+                ptGlow.addColour (0.45, glowBase.withAlpha (ptHaloAlpha1));
+                g.setGradientFill (ptGlow);
+                g.fillEllipse (ringPt.x - ptHaloRadius, ringPt.y - ptHaloRadius, ptHaloRadius * 2.0f, ptHaloRadius * 2.0f);
+            }
+
+            // コード未確定の発音中ノート（単音・経過音など）にもリング上に丸マーカーを描画
             if (!isInChord)
             {
                 const float soundingDotRadius = pitchPoint_radius * 1.05f;
@@ -2012,19 +2031,21 @@ void VloomAudioProcessorEditor::drawForegroundChordLayer (juce::Graphics& g)
 
         if (isSounding)
         {
-            // 現在押鍵中（またはペダル保持中）のアクティブ音：外周ネオングロー＋太字ハイライト（音名側は控えめに）
-            const juce::Colour glowBase = applyGlowImpulse (isBass ? activeTheme.pointRoot : activeTheme.accent, noteImp * 0.40f);
-
-            const float glowRadius = labelCircle_size * (0.62f + 0.14f * noteImp);
-            const float labelGlowAlpha0 = juce::jlimit (0.0f, 1.0f, 0.36f + 0.18f * noteImp);
-            const float labelGlowAlpha1 = juce::jlimit (0.0f, 1.0f, 0.16f + 0.08f * noteImp);
-            juce::ColourGradient labelGlow (
-                glowBase.withAlpha (labelGlowAlpha0), p.x, p.y,
-                glowBase.withAlpha (0.0f),            p.x + glowRadius, p.y,
-                true);
-            labelGlow.addColour (0.45, glowBase.withAlpha (labelGlowAlpha1));
-            g.setGradientFill (labelGlow);
-            g.fillEllipse (p.x - glowRadius, p.y - glowRadius, glowRadius * 2.0f, glowRadius * 2.0f);
+            // 現在押鍵中（またはペダル保持中）のアクティブ音：明背景では滲みオーラを消し太字ハイライトのみにする
+            if (glowFactor > 0.01f)
+            {
+                const juce::Colour glowBase = applyGlowImpulse (isBass ? activeTheme.pointRoot : activeTheme.accent, noteImp * 0.40f);
+                const float glowRadius = labelCircle_size * (0.62f + 0.14f * noteImp);
+                const float labelGlowAlpha0 = juce::jlimit (0.0f, 1.0f, (0.36f + 0.18f * noteImp) * glowFactor);
+                const float labelGlowAlpha1 = juce::jlimit (0.0f, 1.0f, (0.16f + 0.08f * noteImp) * glowFactor);
+                juce::ColourGradient labelGlow (
+                    glowBase.withAlpha (labelGlowAlpha0), p.x, p.y,
+                    glowBase.withAlpha (0.0f),            p.x + glowRadius, p.y,
+                    true);
+                labelGlow.addColour (0.45, glowBase.withAlpha (labelGlowAlpha1));
+                g.setGradientFill (labelGlow);
+                g.fillEllipse (p.x - glowRadius, p.y - glowRadius, glowRadius * 2.0f, glowRadius * 2.0f);
+            }
 
             g.setFont (boldFont);
             g.setColour (activeTheme.textPrimary);
@@ -2049,6 +2070,7 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
 {
     const float z = chord.zPosition;
     const float dofBlur = isForeground ? 0.0f : getDepthOfFieldBlurFactor (z);
+    const float glowFactor = getBackgroundGlowFactor();
     const float projectedRadius = projection.getProjectedRadius (z);
     const float projectedDiameter = projectedRadius * 2.0f;
     const float ringThickness = projection.getProjectedSize (circleThickness, z, 0.35f);
@@ -2061,10 +2083,10 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
             : activeTheme.circle.brighter (0.08f);
         const float minRingAlpha = chord.isRetiring ? 0.0f : 0.10f;
         const float ringAlpha = isForeground ? 1.0f : juce::jlimit (minRingAlpha, 0.65f, effectiveAlpha * 0.78f);
-        if (!isForeground && dofBlur > 0.05f)
+        if (!isForeground && dofBlur > 0.05f && glowFactor > 0.01f)
         {
             const juce::Colour ringBlurCol = applyAerialPerspective (
-                pastRingBase, z, ringAlpha * 0.38f * dofBlur, 0.15f);
+                pastRingBase, z, ringAlpha * 0.38f * dofBlur * glowFactor, 0.15f);
             g.setColour (ringBlurCol);
             g.drawEllipse (circleCenter.x - projectedRadius,
                            circleCenter.y - projectedRadius,
@@ -2073,7 +2095,9 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
                            ringThickness * (1.0f + dofBlur * 1.9f));
         }
 
-        const float ringCoreAlpha = isForeground ? 1.0f : ringAlpha * (1.0f - dofBlur * 0.48f);
+        const float ringCoreAlpha = isForeground
+            ? 1.0f
+            : ringAlpha * (1.0f - dofBlur * (glowFactor > 0.01f ? 0.48f : 0.25f));
         const juce::Colour ringCol = isForeground
             ? activeTheme.circle
             : applyAerialPerspective (pastRingBase, z, ringCoreAlpha, 0.15f);
@@ -2163,29 +2187,32 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
                     aerialResistance = 0.0f;
                 }
 
-                // 被写界深度（DoF）ソフトガウスブラー層：ロングテール比率を維持して全体を細く引き締め
-                const float outerBlurWidth = lineThickness * (2.2f + dofBlur * 2.0f);
-                const float outerBlurAlpha = lineAlpha * ((dist == 6) ? 0.24f : 0.16f) * (0.35f + dofBlur * 0.65f);
-                g.setColour (applyAerialPerspective (baseIntervalCol, z, outerBlurAlpha, aerialResistance));
-                g.drawLine (intervalLine, outerBlurWidth);
+                // 被写界深度（DoF）ソフトガウスブラー層：明背景では滲みを抑えシャープに保つ
+                if (glowFactor > 0.01f)
+                {
+                    const float outerBlurWidth = lineThickness * (2.2f + dofBlur * 2.0f);
+                    const float outerBlurAlpha = lineAlpha * ((dist == 6) ? 0.24f : 0.16f) * (0.35f + dofBlur * 0.65f) * glowFactor;
+                    g.setColour (applyAerialPerspective (baseIntervalCol, z, outerBlurAlpha, aerialResistance));
+                    g.drawLine (intervalLine, outerBlurWidth);
 
-                const float midBlurWidth = lineThickness * (1.3f + dofBlur * 0.9f);
-                const float midBlurAlpha = lineAlpha * 0.42f * (0.4f + dofBlur * 0.6f);
-                g.setColour (applyAerialPerspective (baseIntervalCol, z, midBlurAlpha, aerialResistance));
-                g.drawLine (intervalLine, midBlurWidth);
+                    const float midBlurWidth = lineThickness * (1.3f + dofBlur * 0.9f);
+                    const float midBlurAlpha = lineAlpha * 0.42f * (0.4f + dofBlur * 0.6f) * glowFactor;
+                    g.setColour (applyAerialPerspective (baseIntervalCol, z, midBlurAlpha, aerialResistance));
+                    g.drawLine (intervalLine, midBlurWidth);
+                }
             }
 
             // 中心の芯：手前（Z=0）は100%シャープ、奥に行くほど芯のアルファを落としてボケに溶かす
             const float coreLineAlpha = isForeground
                 ? lineAlpha
-                : lineAlpha * (1.0f - dofBlur * 0.62f);
+                : lineAlpha * (1.0f - dofBlur * (glowFactor > 0.01f ? 0.62f : 0.30f));
             const juce::Colour finalLineCol = isForeground
                 ? applyGlowImpulse (getIntervalColour (dist, coreLineAlpha), chordAttackImpulse)
                 : applyAerialPerspective (baseIntervalCol, z, coreLineAlpha, aerialResistance);
 
-            if (isForeground && chordAttackImpulse > 0.01f)
+            if (isForeground && chordAttackImpulse > 0.01f && glowFactor > 0.01f)
             {
-                const float flashAlpha = juce::jlimit (0.0f, 1.0f, coreLineAlpha * 0.55f * chordAttackImpulse);
+                const float flashAlpha = juce::jlimit (0.0f, 1.0f, coreLineAlpha * 0.55f * chordAttackImpulse * glowFactor);
                 g.setColour (finalLineCol.withMultipliedAlpha (flashAlpha));
                 g.drawLine (intervalLine, lineThickness * 2.7f);
             }
@@ -2198,29 +2225,31 @@ void VloomAudioProcessorEditor::drawChordRingAndPolygon (
         const juce::Colour rawPtColour = isRoot ? activeTheme.pointRoot : activeTheme.pointNormal;
         const float ptResistance = isRoot ? 0.35f : 0.0f;
 
-        if (!isForeground && dofBlur > 0.05f)
+        if (!isForeground && dofBlur > 0.05f && glowFactor > 0.01f)
         {
             // 奥の頂点ポイントの玉ボケ（Bokeh）ハロー
             const float bokehRadius = ptRadius * (1.50f + dofBlur * 1.35f);
             const juce::Colour bokehCol = applyAerialPerspective (
-                rawPtColour, z, effectiveAlpha * 0.36f * dofBlur, ptResistance);
+                rawPtColour, z, effectiveAlpha * 0.36f * dofBlur * glowFactor, ptResistance);
             g.setColour (bokehCol);
             g.fillEllipse (startPoint.x - bokehRadius, startPoint.y - bokehRadius, bokehRadius * 2.0f, bokehRadius * 2.0f);
         }
 
         const float perNoteImp = (idxA >= 0 && idxA < 12) ? noteAttackImpulse[static_cast<size_t> (idxA)] : 0.0f;
         const float noteImp = isForeground ? std::max (chordAttackImpulse * 0.85f, perNoteImp) : 0.0f;
-        const float ptCoreAlpha = isForeground ? effectiveAlpha : effectiveAlpha * (1.0f - dofBlur * 0.48f);
+        const float ptCoreAlpha = isForeground
+            ? effectiveAlpha
+            : effectiveAlpha * (1.0f - dofBlur * (glowFactor > 0.01f ? 0.48f : 0.25f));
         const juce::Colour finalPtColour = isForeground
             ? applyGlowImpulse (rawPtColour.withMultipliedAlpha (ptCoreAlpha), noteImp)
             : applyAerialPerspective (rawPtColour, z, ptCoreAlpha, ptResistance);
 
         // 最前面の頂点ノードは定常時はクリーンに保ち、打鍵／確定インパルス時のみ一時的に拡大・増光
         const float drawPtRadius = isForeground ? (ptRadius * 1.15f * (1.0f + 0.38f * noteImp)) : ptRadius;
-        if (isForeground && noteImp > 0.02f)
+        if (isForeground && noteImp > 0.02f && glowFactor > 0.01f)
         {
             const float flashPtRadius = drawPtRadius * (1.85f + 0.55f * noteImp);
-            g.setColour (finalPtColour.withMultipliedAlpha (0.36f * noteImp));
+            g.setColour (finalPtColour.withMultipliedAlpha (0.36f * noteImp * glowFactor));
             g.fillEllipse (startPoint.x - flashPtRadius, startPoint.y - flashPtRadius, flashPtRadius * 2.0f, flashPtRadius * 2.0f);
         }
         g.setColour (finalPtColour);

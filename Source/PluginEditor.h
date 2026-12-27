@@ -136,6 +136,22 @@ public:
         return HarmonicColour::fromOkLab (foggedLab, clampedAlpha * baseColour.getFloatAlpha());
     }
 
+    /**
+     * 背景色の知覚明度 (OKLab L) に応じて、発光・ボケ・オーラ要素の可視係数 (0.0〜1.0) を返す。
+     * 加算光は背景が明るいほどコントラストを失って背景へ溶けるため、白背景では自然に非表示となる。
+     */
+    float getBackgroundGlowFactor() const noexcept
+    {
+        const float bgL = HarmonicColour::toOkLab (activeTheme.background).L;
+        if (bgL <= 0.25f)
+            return 1.0f;
+        if (bgL >= 0.72f)
+            return 0.0f;
+
+        const float t = (bgL - 0.25f) / (0.72f - 0.25f);
+        return (1.0f - t) * (1.0f - t);
+    }
+
 private:
     // This reference is provided as a quick way for your editor to
     // access the processor object that created it.
