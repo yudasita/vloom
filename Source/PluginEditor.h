@@ -17,6 +17,7 @@
 #include "IntervalSurface.h"
 #include "PerspectiveProjection.h"
 #include "SplitResolution.h"
+#include "UpdateChecker.h"
 #include "VoiceLeadingSolver.h"
 #include <array>
 #include <vector>
@@ -233,6 +234,7 @@ private:
     void drawSettingsModalOverlay (juce::Graphics& g);
     void updateSettingsModalLayout();
     void syncSettingsFromProcessor();
+    void refreshUpdateCheckerState();
     void updatePresetSelectionUI();
     void setSettingsModalOpen (bool shouldOpen);
 
@@ -241,6 +243,11 @@ private:
     bool isCloseButtonHovered { false };
     float settingsModalAlpha { 0.0f };
     uint32_t lastSyncedSettingsRevision { 0 };
+
+    // GitHub Releases 連携による非同期アップデート確認
+    UpdateChecker updateChecker { ProjectInfo::versionString };
+    uint32_t lastUpdateCheckerRevision { 0 };
+    UpdateChecker::Result updateCheckResult;
 
     juce::Rectangle<float> gearButtonBounds;
     juce::Rectangle<float> modalCardBounds;
@@ -256,6 +263,7 @@ private:
 
         void setExpanded (bool shouldExpand);
         bool isExpanded() const noexcept { return expanded; }
+        int getUpdatesSectionTop() const noexcept;
 
         void setCurrentPresetName (const juce::String& name);
 
@@ -282,6 +290,10 @@ private:
     juce::ToggleButton showGuidesToggle { "Background Guides" };
     juce::ToggleButton showNoteNamesToggle { "Note Name Labels" };
     juce::ToggleButton showGuideDotsToggle { "12 Guide Dots" };
+
+    juce::TextButton checkUpdatesButton { "Check for Updates" };
+    juce::Label updateStatusLabel;
+    juce::TextButton openReleaseButton { "Open Release Page" };
 
     SettingsContentComponent settingsContent;
     juce::Viewport settingsViewport;
