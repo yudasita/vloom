@@ -15,6 +15,7 @@
 #if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
 
 #include <JuceHeader.h>
+#include "AppVersion.h"
 #include "PluginProcessor.h"
 #include "ChordEvent.h"
 #include <array>
@@ -96,7 +97,7 @@ public:
         out.preallocateBytes (std::max<size_t> (256, entryCount * 110 + 256));
 
         out << "# VLOOM Debug MIDI & Chord Detection Log\n";
-        out << "# Version: " << juce::String (ProjectInfo::versionString)
+        out << "# Version: " << juce::String (VloomVersion::kDisplayVersion)
             << " | Build: Debug (" << juce::String (__DATE__) << ")\n";
         out << "# Exported: " << juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S") << "\n";
         out << "# Entries: " << juce::String (static_cast<int> (entryCount))
