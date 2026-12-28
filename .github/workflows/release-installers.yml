@@ -209,14 +209,27 @@ jobs:
           $modulesDir = Join-Path $env:JUCE_DIR "modules"
           $jucerFile = Join-Path $PWD "VLOOM.jucer"
 
-          & $env:PROJUCER_BIN --set-global-search-path windows defaultJuceModulePath $modulesDir
-          if ($LASTEXITCODE -ne 0) { throw "Projucer --set-global-search-path failed" }
+          function Invoke-Projucer {
+            param([string[]]$ArgsList)
+            $outFile = Join-Path $env:RUNNER_TEMP "projucer-stdout.txt"
+            $errFile = Join-Path $env:RUNNER_TEMP "projucer-stderr.txt"
+            Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+            Write-Host "Running: $env:PROJUCER_BIN $($ArgsList -join ' ')"
+            $proc = Start-Process -FilePath $env:PROJUCER_BIN -ArgumentList $ArgsList -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+            if (Test-Path $outFile) { Get-Content $outFile }
+            if (Test-Path $errFile) { Get-Content $errFile }
+            if ($proc.ExitCode -ne 0) {
+              throw "Projucer exited with code $($proc.ExitCode)"
+            }
+          }
 
-          & $env:PROJUCER_BIN --resave $jucerFile
-          if ($LASTEXITCODE -ne 0) { throw "Projucer --resave failed" }
+          Invoke-Projucer @("--set-global-search-path", "windows", "defaultJuceModulePath", "`"$modulesDir`"")
+          Invoke-Projucer @("--resave", "`"$jucerFile`"")
 
           Write-Host "=== Generated VisualStudio2022 files ==="
           Get-ChildItem -Path "Builds\VisualStudio2022"
+          Write-Host "=== Check resolved juce_core path ==="
+          Select-String -Path "Builds\VisualStudio2022\VLOOM_SharedCode.vcxproj" -Pattern "include_juce_core|juce_core\.cpp" | Select-Object -First 5
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
