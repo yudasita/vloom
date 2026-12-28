@@ -321,6 +321,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build-macos-pkg.outputs.tag }}
           VERSION: ${{ needs.build-macos-pkg.outputs.version }}
         run: |
@@ -356,6 +357,5 @@ jobs:
             gh release create "${TAG}" dist/* \
               --title "VLOOM v${VERSION}" \
               --notes-file release_notes.md \
-              --target "${GITHUB_SHA}" \
               ${EXTRA_ARGS}
           fi
