@@ -1,0 +1,11 @@
+#!/bin/bash
+set -u
+
+# 既存の /Applications/VLOOM.app をクリーンに上書きできるよう事前除去する。
+# 旧アルファ版の Standalone アプリには触れない。
+if [ -e "/Applications/VLOOM.app" ]; then
+    echo "[VLOOM standalone preinstall] Removing existing /Applications/VLOOM.app for clean upgrade"
+    rm -rf "/Applications/VLOOM.app" || true
+fi
+
+exit 0
