@@ -16,5 +16,5 @@
 
 namespace VloomVersion
 {
-    inline constexpr const char* kDisplayVersion = "1.0.0-beta.1";
+    inline constexpr const char* kDisplayVersion = "1.0.0-beta.2";
 }
