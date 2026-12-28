@@ -12,6 +12,7 @@
 #include "PluginProcessor.h"
 #include "ChordBoundaryDetector.h"
 #include "ChordEvent.h"
+#include "AppVersion.h"
 #include "ChordHistoryQueue.h"
 #include "HarmonicColour.h"
 #include "IntervalSurface.h"
@@ -270,7 +271,7 @@ private:
     uint32_t lastHandledClearTriggerCount { 0 };
 
     // GitHub Releases 連携による非同期アップデート確認
-    UpdateChecker updateChecker { ProjectInfo::versionString };
+    UpdateChecker updateChecker { VloomVersion::kDisplayVersion };
     uint32_t lastUpdateCheckerRevision { 0 };
     UpdateChecker::Result updateCheckResult;
 

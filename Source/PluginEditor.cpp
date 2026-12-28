@@ -3788,7 +3788,7 @@ void VloomAudioProcessorEditor::drawSettingsModalOverlay (juce::Graphics& g)
                                               28.0f);
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
     g.setColour (activeTheme.textSecondary.withAlpha (a));
-    const juce::String versionTitle = "VLOOM v" + juce::String (ProjectInfo::versionString);
+    const juce::String versionTitle = "VLOOM v" + juce::String (VloomVersion::kDisplayVersion);
     g.drawText (versionTitle, aboutBounds.withHeight (14.0f), juce::Justification::centredLeft, false);
 
     g.setFont (juce::FontOptions (9.5f));
