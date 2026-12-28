@@ -1,4 +1,4 @@
-name: Release VST3 Installers
+name: Release Installers
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.0). Empty = read from tag or default 1.0.0'
+        description: 'Release version (e.g. 1.0.0-beta.1). Empty = read from tag or default 1.0.0'
         required: false
         default: '1.0.0'
         type: string
@@ -40,7 +40,7 @@ env:
 
 jobs:
   build-macos-pkg:
-    name: Build macOS VST3 Installer (.pkg)
+    name: Build macOS Installer (.pkg)
     runs-on: macos-latest
     timeout-minutes: 30
     outputs:
@@ -104,13 +104,13 @@ jobs:
           fi
           "${PROJUCER_BIN}" --resave "${PWD}/VLOOM.jucer"
 
-      - name: Build VST3 (Release / Universal Binary)
+      - name: Build VST3 and Standalone (Release / Universal Binary)
         run: |
           mkdir -p "${HOME}/Library/Audio/Plug-Ins/VST3"
 
           xcodebuild \
             -project "Builds/MacOSX/VLOOM.xcodeproj" \
-            -scheme "VLOOM - VST3" \
+            -scheme "VLOOM - All" \
             -configuration Release \
             ARCHS="arm64 x86_64" \
             ONLY_ACTIVE_ARCH=NO \
@@ -120,25 +120,36 @@ jobs:
             build
 
           VST3_PATH="Builds/MacOSX/build/Release/VLOOM.vst3"
+          APP_PATH="Builds/MacOSX/build/Release/VLOOM.app"
           if [ ! -d "${VST3_PATH}" ]; then
             echo "::error::VST3 artifact not found: ${VST3_PATH}"
+            exit 1
+          fi
+          if [ ! -d "${APP_PATH}" ]; then
+            echo "::error::Standalone app artifact not found: ${APP_PATH}"
             exit 1
           fi
 
           echo "=== lipo architectures ==="
           lipo -info "${VST3_PATH}/Contents/MacOS/VLOOM"
+          lipo -info "${APP_PATH}/Contents/MacOS/VLOOM"
 
       - name: Build macOS .pkg installer
         run: |
-          chmod +x installer/macos/build_pkg.sh installer/macos/scripts/preinstall installer/macos/scripts/postinstall
+          chmod +x installer/macos/build_pkg.sh \
+            installer/macos/scripts/preinstall \
+            installer/macos/scripts/postinstall \
+            installer/macos/standalone-scripts/preinstall \
+            installer/macos/standalone-scripts/postinstall
           ./installer/macos/build_pkg.sh \
             "${{ steps.meta.outputs.version }}" \
             "Builds/MacOSX/build/Release/VLOOM.vst3" \
+            "Builds/MacOSX/build/Release/VLOOM.app" \
             "dist"
 
       - name: Verify generated .pkg structure
         run: |
-          PKG_PATH="dist/VLOOM-${{ steps.meta.outputs.version }}-macOS-VST3.pkg"
+          PKG_PATH="dist/VLOOM-${{ steps.meta.outputs.version }}-macOS.pkg"
           test -f "${PKG_PATH}"
 
           VERIFY_DIR="${RUNNER_TEMP}/pkg-verify"
@@ -149,22 +160,22 @@ jobs:
           find "${VERIFY_DIR}" -maxdepth 4
 
           test -d "${VERIFY_DIR}/world.yuda.VLOOM.vst3.pkg/Payload/Library/Audio/Plug-Ins/VST3/VLOOM.vst3"
-          # Standalone アプリが誤って含まれていないことを確認
-          if find "${VERIFY_DIR}" -name "*.app" | grep -q .; then
-            echo "::error::Standalone .app unexpectedly included in installer!"
-            exit 1
-          fi
+          test -d "${VERIFY_DIR}/world.yuda.VLOOM.standalone.pkg/Payload/Applications/VLOOM.app"
+          test -x "${VERIFY_DIR}/world.yuda.VLOOM.vst3.pkg/Scripts/preinstall"
+          test -x "${VERIFY_DIR}/world.yuda.VLOOM.vst3.pkg/Scripts/postinstall"
+          test -x "${VERIFY_DIR}/world.yuda.VLOOM.standalone.pkg/Scripts/preinstall"
+          test -x "${VERIFY_DIR}/world.yuda.VLOOM.standalone.pkg/Scripts/postinstall"
           rm -rf "${VERIFY_DIR}"
 
       - name: Upload macOS installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VLOOM-macOS-VST3-Installer
-          path: dist/VLOOM-*-macOS-VST3.pkg
+          name: VLOOM-macOS-Installer
+          path: dist/VLOOM-*-macOS.pkg
           if-no-files-found: error
 
   build-windows-exe:
-    name: Build Windows x64 VST3 Installer (.exe)
+    name: Build Windows x64 Installer (.exe)
     runs-on: windows-2022
     timeout-minutes: 30
 
@@ -240,14 +251,14 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Build VST3 (Release / x64)
+      - name: Build VST3 and Standalone (Release / x64)
         shell: pwsh
         run: |
           $sln = "Builds\VisualStudio2022\VLOOM.sln"
           if (-not (Test-Path $sln)) {
             throw "Solution file not found: $sln"
           }
-          Write-Host "Building Release|x64 solution $sln (packaging VST3 only)"
+          Write-Host "Building Release|x64 solution $sln (packaging VST3 + Standalone)"
 
           msbuild $sln /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw "MSBuild failed" }
@@ -260,9 +271,20 @@ jobs:
             throw "Built VLOOM.vst3 bundle not found under Builds\VisualStudio2022"
           }
 
+          $standaloneExe = Get-ChildItem -Path "Builds\VisualStudio2022" -Recurse -Filter "VLOOM.exe" |
+            Where-Object { $_.FullName -match "Release" -and $_.FullName -match "Standalone" -and -not $_.PSIsContainer } |
+            Select-Object -First 1
+
+          if (-not $standaloneExe) {
+            throw "Built VLOOM.exe (Standalone) not found under Builds\VisualStudio2022"
+          }
+
           Write-Host "Found VST3 bundle: $($vst3Bundle.FullName)"
           Get-ChildItem -Path $vst3Bundle.FullName -Recurse | Select-Object FullName, Length
+          Write-Host "Found Standalone exe: $($standaloneExe.FullName) ($($standaloneExe.Length) bytes)"
+
           "VST3_PATH=$($vst3Bundle.FullName)" >> $env:GITHUB_ENV
+          "STANDALONE_PATH=$($standaloneExe.FullName)" >> $env:GITHUB_ENV
 
       - name: Ensure Inno Setup is installed
         shell: pwsh
@@ -287,6 +309,7 @@ jobs:
           & $env:ISCC_PATH `
             "/DAppVersion=${{ steps.meta.outputs.version }}" `
             "/DVst3Source=$env:VST3_PATH" `
+            "/DStandaloneSource=$env:STANDALONE_PATH" `
             "/DOutputDir=$outDir" `
             "installer\windows\VLOOM.iss"
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
@@ -296,8 +319,8 @@ jobs:
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VLOOM-Windows-x64-VST3-Installer
-          path: dist/VLOOM-*-Windows-x64-VST3-Setup.exe
+          name: VLOOM-Windows-x64-Installer
+          path: dist/VLOOM-*-Windows-x64-Setup.exe
           if-no-files-found: error
 
   publish-release:
@@ -332,10 +355,10 @@ jobs:
           VERSION: ${{ needs.build-macos-pkg.outputs.version }}
           IS_PRERELEASE: ${{ needs.build-macos-pkg.outputs.prerelease }}
         run: |
-          RELEASE_LABEL="VST3 インストーラー"
+          RELEASE_LABEL="VST3 + Standalone インストーラー"
           PRERELEASE_NOTICE=""
           if [ "${IS_PRERELEASE}" = "true" ]; then
-            RELEASE_LABEL="プレリリース / VST3 インストーラー"
+            RELEASE_LABEL="プレリリース / VST3 + Standalone インストーラー"
             PRERELEASE_NOTICE="> **注意**: これはプレリリース版（検証・ベータ向け）です。"
           fi
           cat <<NOTE > release_notes.md
@@ -343,27 +366,32 @@ jobs:
 
           ${PRERELEASE_NOTICE}
 
-          VST3 プラグイン専用のインストーラーです（Standalone 版は同梱されません）。
+          VST3 プラグインと Standalone アプリの両方を同梱したインストーラーです（デフォルトでは両方 ON、インストール画面で個別選択できます）。
 
           ### 配布ファイル
-          - **macOS (Apple Silicon / Intel / macOS 12.0+)**: \`VLOOM-${VERSION}-macOS-VST3.pkg\`
-            - インストール先: \`/Library/Audio/Plug-Ins/VST3/VLOOM.vst3\`
-          - **Windows (x64)**: \`VLOOM-${VERSION}-Windows-x64-VST3-Setup.exe\`
-            - インストール先: \`C:\\Program Files\\Common Files\\VST3\\VLOOM.vst3\`
+          - **macOS (Apple Silicon / Intel / macOS 12.0+)**: \`VLOOM-${VERSION}-macOS.pkg\`
+            - VST3 プラグイン: \`/Library/Audio/Plug-Ins/VST3/VLOOM.vst3\`
+            - Standalone アプリ: \`/Applications/VLOOM.app\`
+            - 「インストールの種類」画面の「カスタマイズ」から個別選択できます
+          - **Windows (x64)**: \`VLOOM-${VERSION}-Windows-x64-Setup.exe\`
+            - VST3 プラグイン: \`C:\\Program Files\\Common Files\\VST3\\VLOOM.vst3\`
+            - Standalone アプリ: \`C:\\Program Files\\VLOOM\\VLOOM.exe\`
+            - インストール画面でフル／VST3 のみ／Standalone のみ／カスタムを選択できます
           - チェックサム: \`SHA256SUMS.txt\`
 
           ### 旧アルファ版の自動削除
-          インストール時に、主要なプラグインディレクトリにある旧アルファ版 \`HarmonyVisualizer.vst3\` のみを自動で削除します（Standalone 版は削除しません）。
+          VST3 プラグインをインストールする際、主要なプラグインディレクトリにある旧アルファ版 \`HarmonyVisualizer.vst3\` のみを自動で削除します（Standalone 版は削除しません）。
 
           ### 初回起動時の警告について（コード署名なし）
           本リリースは Developer ID / コード署名証明書を使用していないため、初回実行時に OS の警告が表示されます。
 
-          - **macOS**: 「開発元を確認できないため開けません」と表示された場合は、右クリック →「開く」、または「システム設定 → プライバシーとセキュリティ → このまま開く」から実行してください。（インストール後の \`VLOOM.vst3\` の検疫属性はインストーラーが自動で解除します。）
+          - **macOS**: 「開発元を確認できないため開けません」と表示された場合は、右クリック →「開く」、または「システム設定 → プライバシーとセキュリティ → このまま開く」から実行してください。（インストール後の \`VLOOM.vst3\` および \`VLOOM.app\` の検疫属性はインストーラーが自動で解除します。）
           - **Windows**: SmartScreen の警告画面が表示された場合は、「詳細情報」→「実行」から進めてください。
           NOTE
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/* --clobber
+            gh release edit "${TAG}" --notes-file release_notes.md
           else
             EXTRA_ARGS=""
             if [ "${IS_PRERELEASE}" = "true" ]; then

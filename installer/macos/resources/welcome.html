@@ -11,17 +11,18 @@
   </style>
 </head>
 <body>
-  <h1>VLOOM VST3 インストーラー</h1>
-  <p>このインストーラーは、<strong>VLOOM</strong> の VST3 プラグインを以下の場所へインストールします。</p>
+  <h1>VLOOM インストーラー</h1>
+  <p>このインストーラーは、<strong>VLOOM</strong> の VST3 プラグインと Standalone アプリをインストールします（デフォルトでは両方が選択されています）。</p>
   <ul>
-    <li>インストール先: <code>/Library/Audio/Plug-Ins/VST3/VLOOM.vst3</code></li>
-    <li>対象形式: VST3 のみ（Standalone アプリは含まれません）</li>
+    <li>VST3 プラグイン: <code>/Library/Audio/Plug-Ins/VST3/VLOOM.vst3</code></li>
+    <li>Standalone アプリ: <code>/Applications/VLOOM.app</code></li>
     <li>動作要件: macOS 12.0 以降（Apple Silicon / Intel）</li>
   </ul>
+  <p>「インストールの種類」画面の<strong>「カスタマイズ」</strong>から、VST3 と Standalone を個別に選択できます。</p>
   <div class="note">
     <strong>旧アルファ版の自動削除について</strong><br>
-    主要なプラグインディレクトリ（<code>/Library/Audio/Plug-Ins/VST3</code> など）に旧アルファ版
-    <code>HarmonyVisualizer.vst3</code> が見つかった場合、インストール前に自動で削除します。
+    VST3 プラグインをインストールする際、主要なプラグインディレクトリ（<code>/Library/Audio/Plug-Ins/VST3</code> など）に旧アルファ版
+    <code>HarmonyVisualizer.vst3</code> が見つかった場合、自動で削除します。
     Standalone アプリは削除されません。
   </div>
 </body>
