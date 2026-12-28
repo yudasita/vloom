@@ -418,6 +418,126 @@ private:
         }
     }
 
+    /** 前コード確定時点から継続保持されているノートを staleHeldNotes に隔離する
+        （ペダル踏み直し時とノンペダル時の新規和音打鍵で共通の状態遷移） */
+    void isolateCommittedHeldNotesAsStale()
+    {
+        staleHeldNotes = committedHeldNotes;
+    }
+
+    /** 複数音の新規打鍵群が現在アクティブなコードの和声的拡張（同一コード）として
+        統合すべきか、独立した別コードとして扱うべきかを音楽理論的・物理的整合性から判定する。
+
+        判定基準:
+        1. 基盤音（最低音）が置換されておらず、ノンペダル時は前コードの最低音が現に押鍵保持されていること
+        2. 新規打鍵音が既存コードに対して以下の和声的衝突・声部進行を起こさないこと:
+           - ベース音に対する短2度／短9度（b9）衝突
+           - 既存音との実音短2度（1半音）隣接衝突
+           - 非ベース音同士のピッチクラス半音（五度圏距離5）衝突
+           - 平行進行・順次声部移動（実音長2度の2箇所以上の移動、または和音安定度を伴わない1箇所の長2度移動）
+        3. ノンペダル時に双方とも3音以上の完成和音である場合は、前コードの全構成音が保持されている場合のみ統合する */
+    bool shouldMergeMultiNoteStrikeWithCurrentChord (const std::set<int>& windowNotes) const
+    {
+        if (currentState.notes.empty() || windowNotes.empty())
+            return false;
+
+        const int currentBass = currentState.notes.front();
+        const int windowBass  = *windowNotes.begin();
+
+        // より低いベース音が打鍵された場合は新ルートによる新規和音とみなす
+        if (windowBass < currentBass)
+            return false;
+
+        // ノンペダル時は、前コードの基盤となる最低音が現在も保持されていなければ同一コードを維持できない
+        const bool isBassStillHeld = (currentlyHeldNotes.find (currentBass) != currentlyHeldNotes.end())
+                                  || (isInRepedalWindow && repedalNotes.find (currentBass) != repedalNotes.end());
+        if (!isPedalDown && !isBassStillHeld)
+            return false;
+
+        std::set<int> mergedSet (currentState.notes.begin(), currentState.notes.end());
+        mergedSet.insert (windowNotes.begin(), windowNotes.end());
+        std::vector<int> mergedNotes (mergedSet.begin(), mergedSet.end());
+        if (mergedNotes == currentState.notes)
+            return false;
+
+        const int bassPc = ChordEvent::normalizePitchClass (currentBass);
+        int wholeStepContactCount = 0;
+
+        for (int w : windowNotes)
+        {
+            if (std::find (currentState.notes.begin(), currentState.notes.end(), w) != currentState.notes.end())
+                continue;
+
+            const int wPc = ChordEvent::normalizePitchClass (w);
+            // ベース音に対する短2度／b9衝突は異和音・経過的衝突とみなす（長7度は許容）
+            if (((wPc - bassPc + 12) % 12) == 1)
+                return false;
+
+            const int wCircle = ChordEvent::pitchClassToCircleIndex (wPc);
+
+            for (int c : currentState.notes)
+            {
+                const int pitchDiff = std::abs (w - c);
+                if (pitchDiff == 1)
+                    return false; // 同一音域での半音衝突
+
+                if (pitchDiff == 2)
+                    ++wholeStepContactCount;
+
+                const int cPc = ChordEvent::normalizePitchClass (c);
+                if (wPc != bassPc && cPc != bassPc)
+                {
+                    const int cCircle = ChordEvent::pitchClassToCircleIndex (cPc);
+                    if (ChordEvent::circleDistance (wCircle, cCircle) == 5)
+                        return false; // 非ベース声部間の半音衝突（例: 3度と他和音根音の衝突）
+                }
+            }
+        }
+
+        // 2箇所以上で長2度の隣接接触がある場合は順次的な和音進行（平行5度・3和音移動等）とみなす
+        if (wholeStepContactCount >= 2)
+            return false;
+
+        // 1箇所のみ長2度接触がある場合は、統合によって和音安定度が明確に向上する（3和音以上を形成する）場合のみ許容
+        if (wholeStepContactCount == 1)
+        {
+            const float currentStability = calculateChordStability (currentState.notes);
+            const float mergedStability  = calculateChordStability (mergedNotes);
+            if (mergedStability < currentStability + 5.0f)
+                return false;
+        }
+
+        // ノンペダル時に既存和音・新規打鍵の双方が独立した3和音以上を構成する場合は、
+        // 離鍵過渡の重なりを統合しないよう、既存和音の全構成音が依然として保持されていることを要求する
+        if (!isPedalDown && currentState.notes.size() >= 3)
+        {
+            std::vector<int> windowVec (windowNotes.begin(), windowNotes.end());
+            uint16_t windowPcMask = 0;
+            size_t windowUniquePcCount = 0;
+            for (int w : windowVec)
+            {
+                const int pc = ChordEvent::normalizePitchClass (w);
+                if ((windowPcMask & (1u << pc)) == 0)
+                {
+                    windowPcMask |= static_cast<uint16_t> (1u << pc);
+                    ++windowUniquePcCount;
+                }
+            }
+            if (windowUniquePcCount >= 3 && calculateChordStability (windowVec) >= 10.0f)
+            {
+                for (int c : currentState.notes)
+                {
+                    const bool held = (currentlyHeldNotes.find (c) != currentlyHeldNotes.end())
+                                   || (isInRepedalWindow && repedalNotes.find (c) != repedalNotes.end());
+                    if (!held)
+                        return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     double quantizeWindowMs { 60.0 };
     double windowStartTimeMs { 0.0 };
     bool isWindowOpen { false };
@@ -447,7 +567,7 @@ private:
     std::set<int> accumulatedNotes;
     std::set<int> sustainedNotes;
     std::set<int> repedalNotes;              // ペダルOFF後の踏み直し猶予中に新規打鍵された仮想サスティン音
-    std::set<int> staleHeldNotes;            // ペダルOFF前から押しっぱなしの直前コード由来ノート（次コード混入防止用）
+    std::set<int> staleHeldNotes;            // 前コードから押しっぱなしの直前コード由来ノート（次コード混入防止用）
     std::set<int> committedHeldNotes;        // 直前のコード確定時点から継続して押鍵されているノート
     std::vector<int> notesInCurrentWindow;   // 現在のクオンタイズ窓内に新規打鍵された音
 
@@ -764,7 +884,7 @@ private:
 
             // 直前のコード確定時点から押しっぱなしになっている古いノートを除外対象（staleHeldNotes）として記録し、
             // ペダルOFF直前に新しく打鍵されたノート（後踏みペダル用の新和音など）のみを抽出する
-            staleHeldNotes = committedHeldNotes;
+            isolateCommittedHeldNotesAsStale();
             std::vector<int> newlyHeldNotes;
             for (int n : currentlyHeldNotes)
             {
@@ -952,12 +1072,65 @@ private:
 
         checkAndExpireInitialArpeggio (currentTimeMs);
 
-        // 既にアクティブなコードがある状態で再び複数音がまとめて打鍵された場合（反復打鍵・別和音ストローク）は、
-        // 初期アルペジオ構築フェーズを終了する（初回ブロック和音＋直後の上声アルペジオ追加は arpeggioThresholdMs まで許容）
-        if (hasActiveCommittedChord && numNewNotes >= minNotesForChord)
+        const std::set<int> uniqueWindowNotes (notesInCurrentWindow.begin(), notesInCurrentWindow.end());
+        const bool isMultiNoteStrike = hasActiveCommittedChord
+                                    && (uniqueWindowNotes.size() >= static_cast<size_t> (std::max (minNotesForChord, 2)));
+
+        const bool isHarmonicChordExtension = isMultiNoteStrike
+                                           && shouldMergeMultiNoteStrikeWithCurrentChord (uniqueWindowNotes);
+
+        if (isHarmonicChordExtension)
         {
+            // 和声的拡張（同一コードへの分割打鍵等）として統合するため、
+            // 直前コードの構成音と今回打鍵音を結合して更新候補を再構築する
+            accumulatedNotes.clear();
+            accumulatedNotes.insert (currentState.notes.begin(), currentState.notes.end());
+            accumulatedNotes.insert (uniqueWindowNotes.begin(), uniqueWindowNotes.end());
+            uniquePitchClasses.clear();
+            for (int n : accumulatedNotes)
+                uniquePitchClasses.insert (ChordEvent::normalizePitchClass (n));
+            isNewChordStrike = false;
+        }
+        else if (isMultiNoteStrike)
+        {
+            // 既にアクティブなコードがある状態で別和音・反復打鍵として複数音が打鍵された場合は、
+            // 初期アルペジオ構築フェーズを終了する
             isInitialArpeggioForPedalAllowed = false;
             isBuildingInitialChord = false;
+
+            if (!isPedalDown)
+            {
+                // ペダル踏み直し時（handlePedalChange）と同一の状態遷移で、
+                // 前コード由来の残存保持音を隔離し、今回の新規打鍵群から新和音候補を再構築する。
+                isolateCommittedHeldNotesAsStale();
+                accumulatedNotes = uniqueWindowNotes;
+                if (isInRepedalWindow)
+                {
+                    for (int n : repedalNotes)
+                    {
+                        if (staleHeldNotes.find (n) == staleHeldNotes.end())
+                            accumulatedNotes.insert (n);
+                    }
+                }
+                isNewChordStrike = true;
+
+                uniquePitchClasses.clear();
+                for (int n : accumulatedNotes)
+                    uniquePitchClasses.insert (ChordEvent::normalizePitchClass (n));
+
+#if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
+                if (debugLogger != nullptr)
+                {
+                    debugLogger->logDecision (
+                        DebugMidiLogger::Category::Decision,
+                        currentTimeMs,
+                        "multi-note strike isolated previous held notes (winNotes="
+                        + DebugMidiLogger::formatNoteList (notesInCurrentWindow)
+                        + ", acc=" + DebugMidiLogger::formatNoteSet (accumulatedNotes)
+                        + (staleHeldNotes.empty() ? juce::String() : (", stale=" + DebugMidiLogger::formatNoteSet (staleHeldNotes))) + ")");
+                }
+#endif
+            }
 #if JUCE_DEBUG || defined(_DEBUG) || defined(DEBUG)
             if (debugLogger != nullptr)
             {
@@ -1156,8 +1329,10 @@ private:
         // ペダル保持中のコード変化防止:
         // ペダルが踏まれており、既にコードが確定している場合、
         // ペダル保持中に打鍵されたメロディ・経過音・倚音・反復打鍵等による新コード生成は無視する。
-        // （ただし、初回アルペジオ構築中の包含成長は許容）
-        if (isPedalDown && hasActiveCommittedChord && !(isSubsetGrowth && !isNewChordStrike && isInitialArpeggioForPedalAllowed))
+        // （ただし、初回アルペジオ構築中の包含成長、および和声的拡張による同一コード統合は許容）
+        const bool allowPedalChordExtension = isSubsetGrowth && !isNewChordStrike
+                                           && (isInitialArpeggioForPedalAllowed || isHarmonicChordExtension);
+        if (isPedalDown && hasActiveCommittedChord && !allowPedalChordExtension)
         {
             // 最前面コード構成音は維持し、onNewChord（新リング送出）は行わない
             currentState.isDimmed = false;
