@@ -46,6 +46,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
 
     steps:
       - name: Checkout repository
@@ -65,9 +66,14 @@ jobs:
             VERSION="1.0.0"
             TAG="${VERSION}"
           fi
+          IS_PRERELEASE="false"
+          if [ "${{ inputs.prerelease }}" = "true" ] || [[ "${VERSION}" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved VERSION=${VERSION}, TAG=${TAG}"
+          echo "prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved VERSION=${VERSION}, TAG=${TAG}, IS_PRERELEASE=${IS_PRERELEASE}"
 
       - name: Download JUCE (${{ env.JUCE_VERSION }}) with prebuilt Projucer
         run: |
@@ -324,9 +330,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build-macos-pkg.outputs.tag }}
           VERSION: ${{ needs.build-macos-pkg.outputs.version }}
+          IS_PRERELEASE: ${{ needs.build-macos-pkg.outputs.prerelease }}
         run: |
+          RELEASE_LABEL="VST3 インストーラー"
+          PRERELEASE_NOTICE=""
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            RELEASE_LABEL="プレリリース / VST3 インストーラー"
+            PRERELEASE_NOTICE="> **注意**: これはプレリリース版（検証・ベータ向け）です。"
+          fi
           cat <<NOTE > release_notes.md
-          ## VLOOM v${VERSION} (VST3 インストーラー)
+          ## VLOOM v${VERSION} (${RELEASE_LABEL})
+
+          ${PRERELEASE_NOTICE}
 
           VST3 プラグイン専用のインストーラーです（Standalone 版は同梱されません）。
 
@@ -351,7 +366,7 @@ jobs:
             gh release upload "${TAG}" dist/* --clobber
           else
             EXTRA_ARGS=""
-            if [ "${{ inputs.prerelease }}" = "true" ]; then
+            if [ "${IS_PRERELEASE}" = "true" ]; then
               EXTRA_ARGS="--prerelease"
             fi
             gh release create "${TAG}" dist/* \
