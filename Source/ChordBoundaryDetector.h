@@ -963,9 +963,46 @@ private:
         const bool isMultiNoteStrike = hasActiveCommittedChord
                                     && (uniqueWindowNotes.size() >= static_cast<size_t> (std::max (minNotesForChord, 2)));
 
+        bool isChordBuildExtension = false;
+        if (isMultiNoteStrike && !currentState.notes.empty())
+        {
+            const int currentBass = currentState.notes.front();
+            const int currentTop  = currentState.notes.back();
+            const int windowBass  = *uniqueWindowNotes.begin();
+            const bool isBassStillHeld = (currentlyHeldNotes.find (currentBass) != currentlyHeldNotes.end())
+                                      || (isInRepedalWindow && repedalNotes.find (currentBass) != repedalNotes.end());
+            const bool isWithinChordBuildWindow = (lastCommitTimeMs > 0.0)
+                                               && ((windowStartTimeMs - lastCommitTimeMs) <= arpeggioThresholdMs);
+
+            // 同一和音の分割打鍵（「ジャン・ジャン」等の2音+2音、2音+3音、3音+2音）の判定：
+            // 1. 既存和音が未完成（3音未満）かつ新規打鍵の最低音が既存ベースより高い場合
+            //    - ペダル踏下中: 構築窓内（arpeggioThresholdMs以内）であれば上声補完として許容
+            //    - ノンペダル時: ベース押鍵維持中（最高音以上への追加または構築窓内）、
+            //      もしくは構築窓内の最高音以上への上声追加であれば許容
+            // 2. 既存和音が3音以上でも、ノンペダルでベースを押鍵維持したまま構築窓内に2音の上声を追加した場合
+            const bool isIncompleteChordUpperContinuation =
+                (currentState.notes.size() < 3)
+                && (windowBass > currentBass)
+                && (isPedalDown
+                        ? isWithinChordBuildWindow
+                        : ((isBassStillHeld && ((windowBass >= currentTop) || isWithinChordBuildWindow))
+                           || ((windowBass >= currentTop) && isWithinChordBuildWindow)));
+
+            const bool isTriadTwoNoteUpperAdd =
+                !isPedalDown
+                && (currentState.notes.size() >= 3)
+                && (uniqueWindowNotes.size() < 3)
+                && isBassStillHeld
+                && (windowBass >= currentTop)
+                && isWithinChordBuildWindow;
+
+            isChordBuildExtension = isIncompleteChordUpperContinuation || isTriadTwoNoteUpperAdd;
+        }
+
         // 既にアクティブなコードがある状態で再び複数音がまとめて打鍵された場合（反復打鍵・別和音ストローク）は、
-        // 初期アルペジオ構築フェーズを終了する（初回ブロック和音＋直後の上声アルペジオ追加は arpeggioThresholdMs まで許容）
-        if (isMultiNoteStrike)
+        // 初期アルペジオ構築フェーズを終了する（初回ブロック和音＋直後の上声アルペジオ追加、
+        // および2音ずつ「ジャン・ジャン」等の同一和音分割打鍵は arpeggioThresholdMs まで許容）
+        if (isMultiNoteStrike && !isChordBuildExtension)
         {
             isInitialArpeggioForPedalAllowed = false;
             isBuildingInitialChord = false;
