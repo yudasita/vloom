@@ -1,0 +1,348 @@
+name: Release VST3 Installers
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+  pull_request:
+    paths:
+      - 'installer/**'
+      - 'VLOOM.jucer'
+      - '.github/workflows/release-installers.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0). Empty = read from tag or default 1.0.0'
+        required: false
+        default: '1.0.0'
+        type: string
+      create_release:
+        description: 'Publish GitHub Release with generated installers'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: 'Mark GitHub Release as pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JUCE_VERSION: "9.0.7"
+
+jobs:
+  build-macos-pkg:
+    name: Build macOS VST3 Installer (.pkg)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version metadata
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+            VERSION="${VERSION#v}"
+            TAG="${VERSION}"
+          else
+            VERSION="1.0.0"
+            TAG="${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved VERSION=${VERSION}, TAG=${TAG}"
+
+      - name: Download JUCE (${{ env.JUCE_VERSION }}) with prebuilt Projucer
+        run: |
+          JUCE_ZIP="${RUNNER_TEMP}/juce-osx.zip"
+          JUCE_EXTRACT="${RUNNER_TEMP}/juce-extract"
+          mkdir -p "${JUCE_EXTRACT}"
+          curl -fSL "https://github.com/juce-framework/JUCE/releases/download/${JUCE_VERSION}/juce-${JUCE_VERSION}-osx.zip" -o "${JUCE_ZIP}"
+          ditto -x -k "${JUCE_ZIP}" "${JUCE_EXTRACT}"
+
+          PROJUCER_BIN="$(find "${JUCE_EXTRACT}" -path "*/Projucer.app/Contents/MacOS/Projucer" -type f | head -n 1)"
+          if [ -z "${PROJUCER_BIN}" ] || [ ! -x "${PROJUCER_BIN}" ]; then
+            echo "::error::Projucer binary not found in downloaded JUCE archive"
+            exit 1
+          fi
+          JUCE_DIR="$(cd "$(dirname "${PROJUCER_BIN}")/../../.." && pwd)"
+          xattr -dr com.apple.quarantine "${JUCE_DIR}/Projucer.app" 2>/dev/null || true
+
+          echo "JUCE_DIR=${JUCE_DIR}" >> "${GITHUB_ENV}"
+          echo "PROJUCER_BIN=${PROJUCER_BIN}" >> "${GITHUB_ENV}"
+          echo "JUCE_DIR=${JUCE_DIR}"
+          echo "PROJUCER_BIN=${PROJUCER_BIN}"
+
+      - name: Resolve JUCE module paths and resave VLOOM.jucer
+        run: |
+          "${PROJUCER_BIN}" --set-global-search-path osx defaultJuceModulePath "${JUCE_DIR}/modules"
+          if [ ! -e /Applications/JUCE ]; then
+            sudo ln -s "${JUCE_DIR}" /Applications/JUCE
+          fi
+          "${PROJUCER_BIN}" --resave "${PWD}/VLOOM.jucer"
+
+      - name: Build VST3 (Release / Universal Binary)
+        run: |
+          mkdir -p "${HOME}/Library/Audio/Plug-Ins/VST3"
+
+          xcodebuild \
+            -project "Builds/MacOSX/VLOOM.xcodeproj" \
+            -scheme "VLOOM - VST3" \
+            -configuration Release \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+          VST3_PATH="Builds/MacOSX/build/Release/VLOOM.vst3"
+          if [ ! -d "${VST3_PATH}" ]; then
+            echo "::error::VST3 artifact not found: ${VST3_PATH}"
+            exit 1
+          fi
+
+          echo "=== lipo architectures ==="
+          lipo -info "${VST3_PATH}/Contents/MacOS/VLOOM"
+
+      - name: Build macOS .pkg installer
+        run: |
+          chmod +x installer/macos/build_pkg.sh installer/macos/scripts/preinstall installer/macos/scripts/postinstall
+          ./installer/macos/build_pkg.sh \
+            "${{ steps.meta.outputs.version }}" \
+            "Builds/MacOSX/build/Release/VLOOM.vst3" \
+            "dist"
+
+      - name: Verify generated .pkg structure
+        run: |
+          PKG_PATH="dist/VLOOM-${{ steps.meta.outputs.version }}-macOS-VST3.pkg"
+          test -f "${PKG_PATH}"
+
+          VERIFY_DIR="${RUNNER_TEMP}/pkg-verify"
+          rm -rf "${VERIFY_DIR}"
+          pkgutil --expand-full "${PKG_PATH}" "${VERIFY_DIR}"
+
+          echo "=== Expanded pkg contents ==="
+          find "${VERIFY_DIR}" -maxdepth 4
+
+          test -d "${VERIFY_DIR}/world.yuda.VLOOM.vst3.pkg/Payload/Library/Audio/Plug-Ins/VST3/VLOOM.vst3"
+          # Standalone アプリが誤って含まれていないことを確認
+          if find "${VERIFY_DIR}" -name "*.app" | grep -q .; then
+            echo "::error::Standalone .app unexpectedly included in installer!"
+            exit 1
+          fi
+          rm -rf "${VERIFY_DIR}"
+
+      - name: Upload macOS installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VLOOM-macOS-VST3-Installer
+          path: dist/VLOOM-*-macOS-VST3.pkg
+          if-no-files-found: error
+
+  build-windows-exe:
+    name: Build Windows x64 VST3 Installer (.exe)
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version metadata
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}" -like "refs/tags/*") {
+            $tag = "${{ github.ref_name }}"
+            $version = $tag -replace '^v', ''
+          } elseif ("${{ inputs.version }}" -ne "") {
+            $version = "${{ inputs.version }}" -replace '^v', ''
+          } else {
+            $version = "1.0.0"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved VERSION=$version"
+
+      - name: Download JUCE (${{ env.JUCE_VERSION }}) with prebuilt Projucer
+        shell: pwsh
+        run: |
+          $juceZip = Join-Path $env:RUNNER_TEMP "juce-windows.zip"
+          $juceExtract = Join-Path $env:RUNNER_TEMP "juce-extract"
+          New-Item -ItemType Directory -Force -Path $juceExtract | Out-Null
+
+          $url = "https://github.com/juce-framework/JUCE/releases/download/${{ env.JUCE_VERSION }}/juce-${{ env.JUCE_VERSION }}-windows.zip"
+          Invoke-WebRequest -Uri $url -OutFile $juceZip
+          Expand-Archive -Path $juceZip -DestinationPath $juceExtract -Force
+
+          $projucer = Get-ChildItem -Path $juceExtract -Recurse -Filter "Projucer.exe" | Select-Object -First 1
+          if (-not $projucer) {
+            throw "Projucer.exe not found in downloaded JUCE archive"
+          }
+          $juceDir = $projucer.Directory.FullName
+
+          "JUCE_DIR=$juceDir" >> $env:GITHUB_ENV
+          "PROJUCER_BIN=$($projucer.FullName)" >> $env:GITHUB_ENV
+          Write-Host "JUCE_DIR=$juceDir"
+          Write-Host "PROJUCER_BIN=$($projucer.FullName)"
+
+      - name: Resolve JUCE module paths and resave VLOOM.jucer
+        shell: pwsh
+        run: |
+          $modulesDir = Join-Path $env:JUCE_DIR "modules"
+          $jucerFile = Join-Path $PWD "VLOOM.jucer"
+
+          & $env:PROJUCER_BIN --set-global-search-path windows defaultJuceModulePath $modulesDir
+          if ($LASTEXITCODE -ne 0) { throw "Projucer --set-global-search-path failed" }
+
+          & $env:PROJUCER_BIN --resave $jucerFile
+          if ($LASTEXITCODE -ne 0) { throw "Projucer --resave failed" }
+
+          Write-Host "=== Generated VisualStudio2022 files ==="
+          Get-ChildItem -Path "Builds\VisualStudio2022"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build VST3 (Release / x64)
+        shell: pwsh
+        run: |
+          $sln = "Builds\VisualStudio2022\VLOOM.sln"
+          if (-not (Test-Path $sln)) {
+            throw "Solution file not found: $sln"
+          }
+          Write-Host "Building target VLOOM_-_VST3 in $sln"
+
+          msbuild $sln /t:VLOOM_-_VST3 /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed" }
+
+          $vst3Bundle = Get-ChildItem -Path "Builds\VisualStudio2022" -Recurse -Filter "VLOOM.vst3" |
+            Where-Object { $_.FullName -match "Release" -and $_.PSIsContainer } |
+            Select-Object -First 1
+
+          if (-not $vst3Bundle) {
+            throw "Built VLOOM.vst3 bundle not found under Builds\VisualStudio2022"
+          }
+
+          Write-Host "Found VST3 bundle: $($vst3Bundle.FullName)"
+          Get-ChildItem -Path $vst3Bundle.FullName -Recurse | Select-Object FullName, Length
+          "VST3_PATH=$($vst3Bundle.FullName)" >> $env:GITHUB_ENV
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            $found = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($found) { $iscc = $found.Source } else { throw "ISCC.exe not found" }
+          }
+          Write-Host "Using ISCC: $iscc"
+          "ISCC_PATH=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build Windows .exe installer
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $PWD "dist"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          & $env:ISCC_PATH `
+            "/DAppVersion=${{ steps.meta.outputs.version }}" `
+            "/DVst3Source=$env:VST3_PATH" `
+            "/DOutputDir=$outDir" `
+            "installer\windows\VLOOM.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+
+          Get-ChildItem -Path $outDir | Select-Object Name, Length
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VLOOM-Windows-x64-VST3-Installer
+          path: dist/VLOOM-*-Windows-x64-VST3-Setup.exe
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos-pkg, build-windows-exe]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          ls -la
+          sha256sum VLOOM-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build-macos-pkg.outputs.tag }}
+          VERSION: ${{ needs.build-macos-pkg.outputs.version }}
+        run: |
+          cat <<NOTE > release_notes.md
+          ## VLOOM v${VERSION} (VST3 インストーラー)
+
+          VST3 プラグイン専用のインストーラーです（Standalone 版は同梱されません）。
+
+          ### 配布ファイル
+          - **macOS (Apple Silicon / Intel / macOS 12.0+)**: \`VLOOM-${VERSION}-macOS-VST3.pkg\`
+            - インストール先: \`/Library/Audio/Plug-Ins/VST3/VLOOM.vst3\`
+          - **Windows (x64)**: \`VLOOM-${VERSION}-Windows-x64-VST3-Setup.exe\`
+            - インストール先: \`C:\\Program Files\\Common Files\\VST3\\VLOOM.vst3\`
+          - チェックサム: \`SHA256SUMS.txt\`
+
+          ### 旧アルファ版の自動削除
+          インストール時に、主要なプラグインディレクトリにある旧アルファ版 \`HarmonyVisualizer.vst3\` のみを自動で削除します（Standalone 版は削除しません）。
+
+          ### 初回起動時の警告について（コード署名なし）
+          本リリースは Developer ID / コード署名証明書を使用していないため、初回実行時に OS の警告が表示されます。
+
+          - **macOS**: 「開発元を確認できないため開けません」と表示された場合は、右クリック →「開く」、または「システム設定 → プライバシーとセキュリティ → このまま開く」から実行してください。（インストール後の \`VLOOM.vst3\` の検疫属性はインストーラーが自動で解除します。）
+          - **Windows**: SmartScreen の警告画面が表示された場合は、「詳細情報」→「実行」から進めてください。
+          NOTE
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            EXTRA_ARGS=""
+            if [ "${{ inputs.prerelease }}" = "true" ]; then
+              EXTRA_ARGS="--prerelease"
+            fi
+            gh release create "${TAG}" dist/* \
+              --title "VLOOM v${VERSION}" \
+              --notes-file release_notes.md \
+              --target "${GITHUB_SHA}" \
+              ${EXTRA_ARGS}
+          fi

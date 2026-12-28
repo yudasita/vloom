@@ -1,0 +1,44 @@
+#!/bin/bash
+set -u
+
+# 旧アルファ版（HarmonyVisualizer.vst3）のみを主要なプラグインディレクトリから削除する。
+# Standalone 版（*.app）やその他のファイルには一切触れない。
+
+LEGACY_NAME="HarmonyVisualizer.vst3"
+
+remove_legacy_vst3() {
+    local candidate="$1"
+    if [ "$(basename "$candidate")" != "$LEGACY_NAME" ]; then
+        return 0
+    fi
+    if [ -e "$candidate" ] || [ -L "$candidate" ]; then
+        echo "[VLOOM preinstall] Removing legacy plugin: $candidate"
+        rm -rf "$candidate" || echo "[VLOOM preinstall] Warning: failed to remove $candidate"
+    fi
+}
+
+# システム全体の主要プラグインディレクトリ
+remove_legacy_vst3 "/Library/Audio/Plug-Ins/VST3/${LEGACY_NAME}"
+remove_legacy_vst3 "/Library/Audio/Plug-Ins/VST/${LEGACY_NAME}"
+
+# 各ユーザー配下の主要プラグインディレクトリ
+for user_home in /Users/*; do
+    [ -d "$user_home" ] || continue
+    remove_legacy_vst3 "${user_home}/Library/Audio/Plug-Ins/VST3/${LEGACY_NAME}"
+    remove_legacy_vst3 "${user_home}/Library/Audio/Plug-Ins/VST/${LEGACY_NAME}"
+done
+
+# 念のため実行ユーザーの HOME が /Users/* 以外にある場合も確認
+if [ -n "${HOME:-}" ] && [ -d "${HOME}" ]; then
+    remove_legacy_vst3 "${HOME}/Library/Audio/Plug-Ins/VST3/${LEGACY_NAME}"
+    remove_legacy_vst3 "${HOME}/Library/Audio/Plug-Ins/VST/${LEGACY_NAME}"
+fi
+
+# 既存の VLOOM.vst3 が同一パスにある場合はクリーンに上書きできるよう退避せずそのまま pkgbuild 展開前に除去
+# （※古いバンドル内リソースの残存を防ぐため。Standalone 版には触れない）
+if [ -e "/Library/Audio/Plug-Ins/VST3/VLOOM.vst3" ]; then
+    echo "[VLOOM preinstall] Removing existing /Library/Audio/Plug-Ins/VST3/VLOOM.vst3 for clean upgrade"
+    rm -rf "/Library/Audio/Plug-Ins/VST3/VLOOM.vst3" || true
+fi
+
+exit 0
