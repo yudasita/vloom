@@ -38,6 +38,12 @@ namespace HarmonicColour
 
     namespace detail
     {
+        // 線形補間（浮動小数点の結果を維持するため from + (to - from) * u の演算順序を固定）
+        inline float lerp (float from, float to, float u) noexcept
+        {
+            return from + (to - from) * u;
+        }
+
         inline float toLinear (float v) noexcept
         {
             return (v <= 0.04045f) ? v / 12.92f : std::pow ((v + 0.055f) / 1.055f, 2.4f);
@@ -177,9 +183,9 @@ namespace HarmonicColour
             hue = std::fmod (a.H + dH * u + 360.0f, 360.0f);
         }
 
-        const float L     = a.L + (b.L - a.L) * u;
-        const float C     = a.C + (b.C - a.C) * u;
-        const float alpha = colA.getFloatAlpha() + (colB.getFloatAlpha() - colA.getFloatAlpha()) * u;
+        const float L     = detail::lerp (a.L, b.L, u);
+        const float C     = detail::lerp (a.C, b.C, u);
+        const float alpha = detail::lerp (colA.getFloatAlpha(), colB.getFloatAlpha(), u);
         return fromOkLch ({ L, C, hue }, alpha);
     }
 
@@ -191,11 +197,11 @@ namespace HarmonicColour
         const float u = juce::jlimit (0.0f, 1.0f, t);
         const OkLab a = toOkLab (colA);
         const OkLab b = toOkLab (colB);
-        const float alpha = colA.getFloatAlpha() + (colB.getFloatAlpha() - colA.getFloatAlpha()) * u;
+        const float alpha = detail::lerp (colA.getFloatAlpha(), colB.getFloatAlpha(), u);
 
-        return fromOkLab ({ a.L + (b.L - a.L) * u,
-                            a.a + (b.a - a.a) * u,
-                            a.b + (b.b - a.b) * u },
+        return fromOkLab ({ detail::lerp (a.L, b.L, u),
+                            detail::lerp (a.a, b.a, u),
+                            detail::lerp (a.b, b.b, u) },
                           alpha);
     }
 }
