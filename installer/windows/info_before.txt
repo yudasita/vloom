@@ -1,0 +1,11 @@
+﻿VLOOM VST3 インストーラーへようこそ。
+
+このインストーラーは、VLOOM の VST3 プラグイン（64bit）をインストールします。
+
+  インストール先: C:\Program Files\Common Files\VST3\VLOOM.vst3
+  対象形式      : VST3 のみ（Standalone 版は含まれません）
+
+【旧アルファ版の自動削除について】
+主要な VST3 / VST プラグインディレクトリに旧アルファ版
+「HarmonyVisualizer.vst3」が見つかった場合、インストール前に自動で削除します。
+Standalone 版は削除されません。

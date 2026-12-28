@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; font-size: 13px; line-height: 1.6; color: #222; }
+    h1 { font-size: 18px; margin-bottom: 8px; }
+    code { background: #f2f2f2; padding: 1px 4px; border-radius: 3px; font-size: 12px; }
+    ul { padding-left: 20px; }
+    .note { margin-top: 14px; padding: 10px 12px; background: #f7f7f7; border-left: 3px solid #888; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>VLOOM VST3 インストーラー</h1>
+  <p>このインストーラーは、<strong>VLOOM</strong> の VST3 プラグインを以下の場所へインストールします。</p>
+  <ul>
+    <li>インストール先: <code>/Library/Audio/Plug-Ins/VST3/VLOOM.vst3</code></li>
+    <li>対象形式: VST3 のみ（Standalone アプリは含まれません）</li>
+    <li>動作要件: macOS 12.0 以降（Apple Silicon / Intel）</li>
+  </ul>
+  <div class="note">
+    <strong>旧アルファ版の自動削除について</strong><br>
+    主要なプラグインディレクトリ（<code>/Library/Audio/Plug-Ins/VST3</code> など）に旧アルファ版
+    <code>HarmonyVisualizer.vst3</code> が見つかった場合、インストール前に自動で削除します。
+    Standalone アプリは削除されません。
+  </div>
+</body>
+</html>
