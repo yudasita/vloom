@@ -241,9 +241,9 @@ jobs:
           if (-not (Test-Path $sln)) {
             throw "Solution file not found: $sln"
           }
-          Write-Host "Building target VLOOM_-_VST3 in $sln"
+          Write-Host "Building Release|x64 solution $sln (packaging VST3 only)"
 
-          msbuild $sln /t:VLOOM_-_VST3 /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+          msbuild $sln /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw "MSBuild failed" }
 
           $vst3Bundle = Get-ChildItem -Path "Builds\VisualStudio2022" -Recurse -Filter "VLOOM.vst3" |
